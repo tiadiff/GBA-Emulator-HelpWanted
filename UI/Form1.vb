@@ -48,6 +48,12 @@ Public Class Form1
     Private XInputAvailable As Boolean = True
     Private UseXInput13 As Boolean = False
 
+    Private Shared Function WindowIcon(name As String) As System.Drawing.Icon
+        Using stream = GetType(Form1).Assembly.GetManifestResourceStream("WindowIcons." & name & ".ico")
+            Return New System.Drawing.Icon(stream)
+        End Using
+    End Function
+
     Public Sub New()
         Try
             Dim testState As New XINPUT_STATE()
@@ -63,6 +69,10 @@ Public Class Form1
         End Try
 
         InitializeComponent()
+
+        Using iconStream = GetType(Form1).Assembly.GetManifestResourceStream("app.ico")
+            Icon = New Icon(iconStream)
+        End Using
 
         ToolStripManager.Renderer = New DarkModeRenderer()
 
@@ -467,7 +477,7 @@ Public Class Form1
     End Sub
 
     Private Sub ControlsToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles ControlsToolStripMenuItem.Click
-        Dim frm As New SettingsForm(Me)
+        Dim frm As New SettingsForm(Me) With {.Icon = WindowIcon("Settings")}
         frm.ShowDialog()
     End Sub
 
@@ -644,52 +654,52 @@ Public Class Form1
     End Sub
 
     Private Sub CPUDebuggerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles CPUDebuggerToolStripMenuItem.Click
-        Dim frm As New DebuggerForm(Emulator, Me)
+        Dim frm As New DebuggerForm(Emulator, Me) With {.Icon = WindowIcon("Debugger")}
         frm.Show()
     End Sub
 
     Private Sub MemoryViewerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles MemoryViewerToolStripMenuItem.Click
-        Dim frm As New MemoryViewerForm(Emulator)
+        Dim frm As New MemoryViewerForm(Emulator) With {.Icon = WindowIcon("MemoryViewer")}
         frm.Show()
     End Sub
 
     Private Sub IORegistersToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles IORegistersToolStripMenuItem.Click
-        Dim frm As New IORegistersForm(Emulator)
+        Dim frm As New IORegistersForm(Emulator) With {.Icon = WindowIcon("IORegisters")}
         frm.Show()
     End Sub
 
     Private Sub VRAMOAMViewerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles VRAMOAMViewerToolStripMenuItem.Click
-        Dim frm As New VRAMViewerForm(Emulator, Me)
+        Dim frm As New VRAMViewerForm(Emulator, Me) With {.Icon = WindowIcon("VRAMViewer")}
         frm.Show()
     End Sub
 
     Private Sub OAMAttributesViewerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles OAMAttributesViewerToolStripMenuItem.Click
-        Dim frm As New OAMAttributesViewerForm(Emulator, Me)
+        Dim frm As New OAMAttributesViewerForm(Emulator, Me) With {.Icon = WindowIcon("OAMAttributesViewer")}
         frm.Show()
     End Sub
 
     Private Sub APUDebuggerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles APUDebuggerToolStripMenuItem.Click
-        Dim frm As New APUViewerForm(Emulator, Me)
+        Dim frm As New APUViewerForm(Emulator, Me) With {.Icon = WindowIcon("APUViewer")}
         frm.Show()
     End Sub
 
     Private Sub APUOscilloscopeToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles APUOscilloscopeToolStripMenuItem.Click
-        Dim frm As New APUOscilloscopeForm(Emulator)
+        Dim frm As New APUOscilloscopeForm(Emulator) With {.Icon = WindowIcon("APUOscilloscope")}
         frm.Show()
     End Sub
 
     Private Sub TilemapViewerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles TilemapViewerToolStripMenuItem.Click
-        Dim frm As New TilemapViewerForm(Emulator, Me)
+        Dim frm As New TilemapViewerForm(Emulator, Me) With {.Icon = WindowIcon("TilemapViewer")}
         frm.Show()
     End Sub
 
     Private Sub DisplayBlendingViewerToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles DisplayBlendingViewerToolStripMenuItem.Click
-        Dim frm As New DisplayControlViewerForm(Emulator, Me)
+        Dim frm As New DisplayControlViewerForm(Emulator, Me) With {.Icon = WindowIcon("DisplayControlViewer")}
         frm.Show()
     End Sub
 
     Private Sub SaveStateManagerToolStripMenuItem_Click_1(sender As Object, e As EventArgs) Handles SaveStateManagerToolStripMenuItem.Click
-        Dim frm As New SaveStateManagerForm(CurrentRomPath, Me)
+        Dim frm As New SaveStateManagerForm(CurrentRomPath, Me) With {.Icon = WindowIcon("SaveStateManager")}
         frm.Show()
     End Sub
 End Class
