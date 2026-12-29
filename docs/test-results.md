@@ -43,10 +43,10 @@ The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emul
 On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
 
 ```powershell
-.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom
+.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom
 ```
 
-The `-IncludeCodecRom` switch also runs the original BIOS data diagnostic described below. Omit that switch for the earlier HLE/RTC download, which predates the diagnostic. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the two original diagnostics described below. Omit both for the earlier HLE/RTC download, which predates them. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -232,6 +232,31 @@ dotnet run --project HeadlessTest -c Release -- --write-codec-rom C:\GBA\bios-co
 ```
 
 The optional export creates a **new** file and refuses to overwrite an existing one. The small MIT-licensed ROM, including its font and guest ARM/Thumb code, is generated from [fixture definitions](../HeadlessTest/BiosCodecChecks.cs) and the [guest program](../HeadlessTest/BiosCodecRom.cs). This revision generates 14,768 bytes with SHA-256 `e16c8afc25240ad32c87089801a7e8c162485699890f1b3e5e1349b7859e4b67`. No proprietary logo or BIOS is embedded; select **direct ROM boot** to run it. Use the `--test-rom` option in the Windows GUI. A `P` or `F` is the guest's verdict for one fixture. The local BIOS itself is never uploaded or needed by CI. Format references: [GBATEK BIOS decompression functions](https://problemkaputt.de/gbatek-bios-decompression-functions.htm) and the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/swi_13_huffuncomp/).
+
+## Affine backgrounds and sprites
+
+[Windows preview and the optional original Affine Atlas scene](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-affine-preview). The two HLE services in this preview are SWI 0Eh (`BgAffineSet`) and 0Fh (`ObjAffineSet`). BG output includes the 24.8 reference point that maps a chosen display pixel to a texture coordinate. OBJ accepts a byte stride; writing at stride 8 in OAM must not overwrite sprite attributes. The upper byte of the angle selects one of 256 phases. The quarter-wave coefficients are generated mathematically; the emulator does not contain a copy of a BIOS table.
+
+The sweep varies signed and nonuniform scale, wrapped 32-bit origins, off-screen pivots and both endpoints of the unused low angle byte. It includes extreme scales where an intermediate is +32768 but the stored matrix halfword is negative. For each layout the host checks every matrix, guards, unused OAM attributes and return state. A digest of each guarded output sweep is pinned to the result obtained by running a local GBA BIOS on this core.
+
+| 256 angular steps per layout | HLE before (`5003947`) | Updated HLE | Local BIOS |
+| :--- | ---: | ---: | ---: |
+| Background, ARM, EWRAM to IWRAM | 0/256 | 256/256 | 256/256 |
+| Background, Thumb, IWRAM to EWRAM | 0/256 | 256/256 | 256/256 |
+| Object, Thumb, packed coefficients in RAM | 0/256 | 256/256 | 256/256 |
+| Object, ARM, stride 8 in OAM | 0/256 | 256/256 | 256/256 |
+
+The 1,024 records are **four configurations of 256 phases**, not 1,024 ROMs. The separate memory test calls the guest SWI with zero, one and multiple entries. On the 100 batches exercised, registers, CPSR and call durations matched the local BIOS. This does not establish cycle accuracy on physical hardware or all bus conditions.
+
+The original **Affine Atlas** ROM writes BG2 and OBJ parameters via real guest calls. Press and release **A** to cycle through six poses. The runner captures a full 240 by 160 frame for each pose and compares every pixel against a host-side sampler of the original artwork, **not** a render of the same scene by the emulator. All six match in HLE and local-BIOS modes; none matched in the previous HLE build. In the initial *Orbit* pose the previous build differed at 32,704 pixels. Both the code and the tile art are MIT-licensed; no firmware or proprietary logo is embedded. Use direct entry, not the boot animation.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --bios-affine
+dotnet run --project HeadlessTest -c Release -- --bios-affine C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --write-affine-rom C:\GBA\atlas.gba
+```
+
+The generated image is 21,740 bytes (SHA-256 `1281f5172e46778d2210a6104f3c193a590e46f8982fbb58ee27c9fa17d8488d`). Export refuses to overwrite an existing file. Run it in the Windows GUI with `--test-rom`; the distinct matrix sweep and pixel comparison use `--bios-affine`. [Scene generator](../HeadlessTest/AffineSceneRom.cs) · [Reference sampler and sweep](../HeadlessTest/BiosAffineChecks.cs) · [GBATEK rotation/scaling interface](https://problemkaputt.de/gbatek-bios-rotation-scaling-functions.htm).
 
 ## Implementation references
 

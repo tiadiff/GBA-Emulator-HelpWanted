@@ -1,13 +1,12 @@
 using System.Buffers.Binary;
-using System.Text;
 using static BiosCodecChecks;
 
 // Original direct-entry GBA cartridge. The few ARM instructions below have their
 // assembly beside them. All checks and the screen run on the guest CPU, not a host overlay.
-internal static class BiosCodecRom
+internal sealed class BiosCodecRom : GbaTestImage
 {
     internal sealed record Image(byte[] Bytes, uint Idle, Dictionary<(int, bool), uint> Returns);
-    private const uint Rom = 0x08000000, Map = 0x0600F800;
+    private const uint Map = 0x0600F800;
 
     internal static byte[] Guarded(Fixture c)
     {
@@ -18,41 +17,10 @@ internal static class BiosCodecRom
         return bytes;
     }
 
-    internal static Image Build(Fixture[] cases)
+    internal static Image Build(Fixture[] cases) => new BiosCodecRom().Assemble(cases);
+
+    private Image Assemble(Fixture[] cases)
     {
-        List<byte> rom = new(new byte[0xC0]);
-        var labels = new Dictionary<string, int>();
-        var fixups = new List<(int At, string Name, bool Branch, uint Base)>();
-        void Label(string name) => labels.Add(name, rom.Count);
-        void Word(uint value) => AddWord(rom, value);
-        void Align() { while ((rom.Count & 3) != 0) rom.Add(0); }
-        void Patch(string target, bool branch, uint opcode)
-        {
-            fixups.Add((rom.Count, target, branch, opcode));
-            Word(0);
-        }
-        void Jump(string target, uint op = 0xEA000000) => Patch(target, true, op);
-        void Pointer(string target, bool thumb = false) => Patch(target, false, thumb ? 1u : 0u);
-        // ldr rN,[pc]; b after_literal; .word value/address
-        void Literal(int reg, uint value)
-        {
-            Word(0xE59F0000 | (uint)(reg << 12));
-            Word(0xEA000000);
-            Word(value);
-        }
-        void Address(int reg, string name)
-        {
-            Word(0xE59F0000 | (uint)(reg << 12));
-            Word(0xEA000000);
-            Pointer(name);
-        }
-        void Copy(string name, uint dest, int bytes)
-        {
-            Address(0, name);
-            Literal(1, dest);
-            Literal(2, (uint)bytes / 4);
-            Jump("copy", 0xEB000000);
-        }
         var (font, map, palette) = Display();
         Label("start");
         Literal(0, 0x04000000);
@@ -121,19 +89,14 @@ internal static class BiosCodecRom
         Word(0xE5812000); // str r2,[r1]
         Label("idle");
         Jump("idle");
-        Label("copy");
-        Word(0xE4903004); // ldr r3,[r0],#4
-        Word(0xE4813004); // str r3,[r1],#4
-        Word(0xE2522001); // subs r2,r2,#1
-        Jump("copy", 0x1A000000);
-        Word(0xE12FFF1E); // bx lr
+        CopyRoutine();
 
         var returns = new Dictionary<(int, bool), uint>();
         foreach (int id in cases.Select(c => c.Service).Distinct())
         foreach (bool thumb in new[] { false, true })
         {
             Label($"swi{id}/{thumb}");
-            returns[(id, thumb)] = Rom + (uint)rom.Count + (thumb ? 2u : 4u);
+            returns[(id, thumb)] = Position + (thumb ? 2u : 4u);
             if (thumb) Word(0x4770DF00u | (uint)id); // swi #id; bx lr
             else
             {
@@ -157,32 +120,20 @@ internal static class BiosCodecRom
         foreach (var c in cases)
         {
             Label($"src{c.Group}/{c.Index}");
-            rom.AddRange(c.Source);
+            Data(c.Source);
             Align();
             Label($"ref{c.Group}/{c.Index}");
-            rom.AddRange(Guarded(c));
+            Data(Guarded(c));
         }
-        Label("font"); rom.AddRange(font);
-        Label("map"); rom.AddRange(map);
-        Label("palette"); rom.AddRange(palette);
+        Label("font"); Data(font);
+        Label("map"); Data(map);
+        Label("palette"); Data(palette);
         foreach (var (name, banner, bank) in new[] { ("pass", "ALL TESTS PASSED", 1), ("fail", "CHECKS FAILED", 2) })
         {
             Label(name);
-            foreach (char c in banner.PadRight(24)) rom.AddRange([(byte)c, (byte)(bank << 4)]);
+            foreach (char c in banner.PadRight(24)) Data([(byte)c, (byte)(bank << 4)]);
         }
-        byte[] bytes = rom.ToArray();
-        fixups.Add((0, "start", true, 0xEA000000));
-        foreach (var (at, name, branch, opcode) in fixups)
-        {
-            int target = labels[name];
-            uint v = branch ? opcode | ((uint)((target - at - 8) >> 2) & 0xFFFFFF) : opcode | (Rom + (uint)target);
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at), v);
-        }
-        Encoding.ASCII.GetBytes("VB BIOS DATA").CopyTo(bytes, 0xA0);
-        Encoding.ASCII.GetBytes("VBCD00").CopyTo(bytes, 0xAC);
-        bytes[0xB2] = 0x96;
-        bytes[0xBD] = (byte)(-0x19 - bytes[0xA0..0xBD].Sum(b => b));
-        return new(bytes, Rom + (uint)labels["idle"], returns);
+        return new(Finish("VB BIOS DATA", "VBCD"), Location("idle"), returns);
     }
 
     private static (byte[] Font, byte[] Map, byte[] Palette) Display()

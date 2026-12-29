@@ -110,4 +110,94 @@ Partial Public Class GBACore
         R(3) = &H170UI
         AdvanceHardware(clocks)
     End Sub
+
+    ' Quarto d'onda Q1.14 generato matematicamente, non copiato dal firmware.
+    Private Shared ReadOnly AffineQuarter As Integer() = BuildAffineQuarter()
+
+    Private Shared Function BuildAffineQuarter() As Integer()
+        Dim table(64) As Integer
+        For i = 1 To 63
+            table(i) = CInt(Math.Truncate(16384.0 * Math.Sin(i * Math.PI / 128.0)))
+        Next
+        table(64) = 16384
+        Return table
+    End Function
+
+    Private Shared Function AffineSin(phase As Integer) As Integer
+        Dim position = phase And 63
+        Dim value = AffineQuarter(If((phase And 64) = 0, position, 64 - position))
+        Return If((phase And 128) = 0, value, -value)
+    End Function
+
+    ' MUL/MLA termina dopo un gruppo in meno se i 24 bit alti dell'operando
+    ' a 16 bit sono tutti zero o tutti uno (ARM7TDMI, moltiplicazione firmata).
+    Private Shared Function AffineMulExtra(value As Integer) As Integer
+        Return If(value >= -256 AndAlso value <= 255, 0, 1)
+    End Function
+
+    Private Function BiosAffineHalf(address As UInteger) As Integer
+        BiosAccess(address, False)
+        Return CInt(CShort(Read16(address)))
+    End Function
+
+    Private Sub StoreAffineHalf(address As UInteger, value As Integer)
+        BiosAccess(address, False)
+        Write16(address, CUShort(value And &HFFFF))
+    End Sub
+
+    ' SWI 0Eh / 0Fh. I coefficienti sono in 8.8; BG2/3X,Y conservano anche
+    ' la frazione dell'origine e ricevono una scrittura word ciascuno.
+    Private Sub BiosAffineSet(background As Boolean)
+        Dim src = R(0), dst = R(1), count = CInt(R(2))
+        Dim recordBytes = If(background, 20UI, 8UI)
+        Dim stride = If(background, 2UI, R(3))
+        AdvanceHardware(If(background, 70, 62))
+        If count <= 0 Then Return
+        ' Una tabella valida non è più grande dell'intera cartuccia da 32 MiB.
+        If CLng(count) * recordBytes > &H2000000L Then Return
+        For i = 1 To count
+            Dim originX, originY As Integer
+            Dim centerX, centerY As Integer
+            If background Then
+                BiosAccess(src, True)
+                originX = CInt(Read32(src))
+                BiosAccess(src + 4UI, True, sequential:=True)
+                originY = CInt(Read32(src + 4UI))
+                BiosAccess(src + 8UI, True, sequential:=True)
+                Dim centers = Read32(src + 8UI)
+                centerX = CInt(CShort(centers And &HFFFFUI))
+                centerY = CInt(CShort(centers >> 16))
+                src += 12UI
+            End If
+            Dim sx = BiosAffineHalf(src), sy = BiosAffineHalf(src + 2UI)
+            BiosAccess(src + 4UI, False)
+            Dim phase As Integer = Read16(src + 4UI) >> 8
+            src += 8UI
+            Dim sin = AffineSin(phase), cos = AffineSin(phase + 64)
+            Dim pa = (sx * cos) >> 14
+            Dim pb = -((sx * sin) >> 14) ' Negazione DOPO lo shift aritmetico.
+            Dim pc = (sy * sin) >> 14, pd = (sy * cos) >> 14
+            AdvanceHardware(If(background, 46, 41) + 2 * (AffineMulExtra(sx) + AffineMulExtra(sy)))
+            StoreAffineHalf(dst, pa)
+            StoreAffineHalf(dst + stride, pb)
+            StoreAffineHalf(dst + 2UI * stride, pc)
+            StoreAffineHalf(dst + 3UI * stride, pd)
+            dst += 4UI * stride
+            If background Then
+                ' Calcolare con i coefficienti intermedi (anche +32768), prima
+                ' della riduzione ai 16 bit delle quattro uscite matrice.
+                Dim refX = CLng(originX) - CLng(pa) * centerX - CLng(pb) * centerY
+                Dim refY = CLng(originY) - CLng(pc) * centerX - CLng(pd) * centerY
+                AdvanceHardware(18 + 2 * (AffineMulExtra(centerX) + AffineMulExtra(centerY)))
+                BiosAccess(dst, True)
+                Write32(dst, CUInt(refX And &HFFFFFFFFL))
+                BiosAccess(dst + 4UI, True, sequential:=True)
+                Write32(dst + 4UI, CUInt(refY And &HFFFFFFFFL))
+                dst += 8UI
+                R(3) = CUInt(pa)
+            End If
+        Next
+        R(0) = src
+        R(1) = dst
+    End Sub
 End Class

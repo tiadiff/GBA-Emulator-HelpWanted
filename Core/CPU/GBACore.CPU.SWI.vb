@@ -99,25 +99,8 @@ Partial Public Class GBACore
                 BiosCpuSet(id = &HC)
                 If IsHalted Then Return
 
-            Case &HF ' ObjAffineSet - compute affine parameters from scale/angle
-                Dim count = CInt(R(2))
-                Dim stride = CInt(R(3))
-                Dim srcA = R(0)
-                Dim dstA = R(1)
-                For idx = 0 To count - 1
-                    Dim sx = CShort(Read16(srcA))
-                    Dim sy = CShort(Read16(srcA + 2UI))
-                    Dim theta = CUShort(Read16(srcA + 4UI))
-                    Dim a = theta / 65536.0 * 2.0 * Math.PI
-                    Dim cosA = CShort(Math.Round(Math.Cos(a) * 256.0))
-                    Dim sinA = CShort(Math.Round(Math.Sin(a) * 256.0))
-                    ' pa = sx * cos, pb = -sx * sin, pc = sy * sin, pd = sy * cos
-                    Write16(dstA, CUShort(CShort(sx * cosA / 256)))
-                    Write16(dstA + CUInt(stride), CUShort(CShort(-sx * sinA / 256)))
-                    Write16(dstA + CUInt(stride * 2), CUShort(CShort(sy * sinA / 256)))
-                    Write16(dstA + CUInt(stride * 3), CUShort(CShort(sy * cosA / 256)))
-                    srcA += 8UI : dstA += CUInt(stride * 4)
-                Next
+            Case &HE, &HF
+                BiosAffineSet(background:=(id = &HE))
 
             Case &H10
                 BiosBitUnpack()
