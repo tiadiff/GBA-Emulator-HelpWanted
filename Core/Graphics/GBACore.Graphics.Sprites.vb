@@ -21,11 +21,10 @@ Partial Public Class GBACore
             Dim isDouble = isAffine AndAlso (a0 And &H200) <> 0
             Dim objDisable = Not isAffine AndAlso (a0 And &H200) <> 0
             
-            ' Su GBA, gli sprite disabilitati (OBJ Disable) NON vengono disegnati, ma se intersecano 
-            ' verticalmente la scanline consumano comunque cicli di rendering (n*1 o 10+n*2).
-            ' È per questo motivo che GBATEK consiglia di ridimensionarli a 8x8 (per ridurre l'overload).
-            ' Quindi NON facciamo "If objDisable Then Continue For" qui, ma li contiamo.
-            
+            ' Stima per oggetto intero, non pipeline OAM ciclo per ciclo. Uno
+            ' slot disabilitato non preleva i pixel della sua larghezza nominale.
+            If objDisable Then Continue For
+
             Dim shape = (a0 >> 14) And 3
             Dim size = (a1 >> 14) And 3
             If shape = 3 Then Continue For
@@ -37,9 +36,7 @@ Partial Public Class GBACore
             Dim drawH = If(isDouble, h * 2, h)
             
             Dim objY = a0 And &HFF
-            Dim objX = a1 And &H1FF : If objX >= 256 Then objX -= 512
-
-            Dim reqCycles As Integer = If(Not isAffine, w, 10 + w * 2)
+            Dim reqCycles As Integer = If(Not isAffine, drawW, 10 + drawW * 2)
 
             For py = 0 To drawH - 1
                 Dim yD = (objY + py) And 255
@@ -61,7 +58,10 @@ Partial Public Class GBACore
             {{8, 16}, {8, 32}, {16, 32}, {32, 64}}
         }
 
-        For i = 127 To 0 Step -1
+        ' L'OAM è esaminata dal primo oggetto all'ultimo. A pari priorità
+        ' resta il primo colore; persino un texel trasparente di priorità più
+        ' alta può cambiare la priorità del colore già presente.
+        For i = 0 To 127
             Dim addr = i * 8
             Dim a0 = CUShort(spriteMemory(addr) Or (CUShort(spriteMemory(addr + 1)) << 8))
             Dim a1 = CUShort(spriteMemory(addr + 2) Or (CUShort(spriteMemory(addr + 3)) << 8))
@@ -73,7 +73,8 @@ Partial Public Class GBACore
             If objDisable Then Continue For
 
             Dim objMode = (a0 >> 10) And 3
-            If objMode >= 2 Then Continue For ' OBJ Window ha una maschera separata; modo 3 vietato
+            If objMode = 3 Then Continue For
+            Dim windowObject = objMode = 2
 
             Dim sprPrio = (a2 >> 10) And 3
 
@@ -86,8 +87,8 @@ Partial Public Class GBACore
             
             Dim hFlip = Not isAffine AndAlso (a1 And &H1000) <> 0
             Dim vFlip = Not isAffine AndAlso (a1 And &H2000) <> 0
-            Dim objMosaic = (a0 And &H1000) <> 0
-            Dim attributes = CByte(sprPrio Or If(objMosaic, 4, 0) Or If(objMode = 1, 8, 0))
+            Dim objMosaic = Not windowObject AndAlso (a0 And &H1000) <> 0
+            Dim attributes = CByte(sprPrio Or If(objMosaic, 4, 0))
 
             Dim shape = (a0 >> 14) And 3
             Dim size = (a1 >> 14) And 3
@@ -130,9 +131,7 @@ Partial Public Class GBACore
                     objMosV = ((mosReg >> 12) And &HF) + 1
                 End If
 
-                Dim m_yD = If(objMosaic, yD - (yD Mod objMosV), yD)
-                Dim m_py = (m_yD - y) And 255
-                If m_py >= drawH Then Continue For
+                Dim m_py = If(objMosaic, Math.Max(0, py - (yD Mod objMosV)), py)
 
                 For px = 0 To drawW - 1
                     Dim xD = x + px
@@ -164,7 +163,11 @@ Partial Public Class GBACore
                         Dim tileY = srcY \ 8
                         tOff = currentTile + (tileY * (w \ 8) + tileX) * If(is8bpp, 2, 1)
                     Else
-                        tOff = currentTile + (srcY \ 8) * 32 + (srcX \ 8) * If(is8bpp, 2, 1)
+                        ' La coordinata X nella pagina 2D si avvolge a 32 unità
+                        ' senza trascinarsi nella riga di tile successiva.
+                        Dim rowBase = (currentTile + (srcY \ 8) * 32) And &H3E0
+                        Dim column = (currentTile + (srcX \ 8) * If(is8bpp, 2, 1)) And 31
+                        tOff = rowBase Or column
                     End If
 
                     Dim c As Integer
@@ -177,14 +180,19 @@ Partial Public Class GBACore
                         c = If((tx Mod 2) = 0, b And &HF, (b >> 4) And &HF)
                     End If
 
-                    ' OAM è percorsa a ritroso: il pixel opaco di indice più
-                    ' basso prevale. Anche un texel trasparente può avviare un mosaico.
                     Dim pixelIdx = yD * 240 + xD
-                    If c <> 0 Then
-                        objPaletteOffset(pixelIdx) = CUShort(512 + If(is8bpp, c, pal * 16 + c) * 2)
-                        objAttributes(pixelIdx) = attributes
-                    ElseIf objPaletteOffset(pixelIdx) = 0 Then
-                        objAttributes(pixelIdx) = attributes
+                    If windowObject AndAlso c <> 0 Then
+                        ' Un texel opaco della maschera NON sostituisce né il
+                        ' colore né la priorità dello sprite visibile.
+                        ObjWinPixelsCache(pixelIdx) = True
+                    ElseIf objPaletteOffset(pixelIdx) = 0 OrElse sprPrio < (objAttributes(pixelIdx) And 3) Then
+                        If c = 0 Then
+                            ' Colore e alpha sopravvivono; priorità e mosaico no.
+                            objAttributes(pixelIdx) = CByte((objAttributes(pixelIdx) And 8) Or attributes)
+                        Else
+                            objPaletteOffset(pixelIdx) = CUShort(512 + If(is8bpp, c, pal * 16 + c) * 2)
+                            objAttributes(pixelIdx) = CByte(attributes Or If(objMode = 1, 8, 0))
+                        End If
                     End If
                 Next
             Next

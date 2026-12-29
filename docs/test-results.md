@@ -38,15 +38,15 @@ The [result image](images/vb-gba-mgba-r83.png) assembles the score rows captured
 
 ### Public Windows CI (no BIOS)
 
-The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emulator and runs its core self-test, all 11 mGBA v0-r83 score groups, five video comparisons, the RTC serial diagnostic and both EEPROM geometries. The [runner script](../scripts/Test-PublicRoms.ps1) fetches three pinned inputs from the authors, verifies their SHA-256 digests before use, and removes its temporary directory afterwards. CI never uploads downloaded ROMs or uses a BIOS. The full hardware, audio and homebrew-session batches below are separate local validations, not implied by a green CI badge.
+The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emulator and runs its core self-test, all 11 mGBA v0-r83 score groups, five video comparisons, the RTC serial diagnostic and both EEPROM geometries. The [runner script](../scripts/Test-PublicRoms.ps1) fetches the pinned external inputs from the authors, verifies their SHA-256 digests before use, and removes its temporary directory afterwards. CI never uploads downloaded ROMs or uses a BIOS. The full hardware, audio and homebrew-session batches below are separate local validations, not implied by a green CI badge.
 
 On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
 
 ```powershell
-.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom
+.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the two original diagnostics described below. Omit both for the earlier HLE/RTC download, which predates them. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. Omit all three for the HLE/RTC release; omit `-IncludeWindowRoms` for the Affine Atlas preview. Those downloads predate the respective commands. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -257,6 +257,37 @@ dotnet run --project HeadlessTest -c Release -- --write-affine-rom C:\GBA\atlas.
 ```
 
 The generated image is 21,740 bytes (SHA-256 `1281f5172e46778d2210a6104f3c193a590e46f8982fbb58ee27c9fa17d8488d`). Export refuses to overwrite an existing file. Run it in the Windows GUI with `--test-rom`; the distinct matrix sweep and pixel comparison use `--bios-affine`. [Scene generator](../HeadlessTest/AffineSceneRom.cs) · [Reference sampler and sweep](../HeadlessTest/BiosAffineChecks.cs) · [GBATEK rotation/scaling interface](https://problemkaputt.de/gbatek-bios-rotation-scaling-functions.htm).
+
+## Object windows and sprite priority
+
+Source revision **after `vb-gba-affine-preview`**. A sprite in OBJ-window mode contributes coverage, not colour. Opaque mask texels mark the window independently of the visible object. Transparent mask texels can still change the priority of a previously selected sprite without erasing its colour or forced-alpha attribute. The window mask and ordinary objects now use the same OAM sampling path, tile mapping and affine transform. Window texels are not horizontally enlarged by the colour mosaic stage.
+
+| What was measured | Before (`19ae595`) | Updated source |
+| :--- | ---: | ---: |
+| Vulcalien priority ROM: all four BG, OBJ and mask priority values | 54/64 | 64/64 |
+| Vulcalien brightness ROM: both orderings of the two OAM entries | 2/2 | 2/2 |
+| Separate bus-level scenes: exact match across a 240×160 frame | 12/20 | 20/20 |
+
+![Real emulator captures of one priority setting before and after the fix](images/vb-gba-obj-window.png)
+
+The **two external ROMs** were published by Vulcalien with [the original priority observation (#2809)](https://github.com/mgba-emu/mgba/issues/2809) and [the brightness comparison (#3258)](https://github.com/mgba-emu/mgba/issues/3258). In the first ROM the runner advances using A presses and checks the actual BG/OAM priority registers on each page. It checks the 16×16 square and a two-pixel border, not a full-screen pass message. The four 4×4 holes are visible in the old HLE capture at `BG 0 / TEST 1 / MASK 0`. The corrected square is solid red (256 red pixels, up from 192). Under the published sprite-buffer rule, the outcome for *each* setting is computed from the priorities; these are not 64 individual physical captures. For the second ROM the runner checks **every pixel** in both orders, including the brightened area outside the smaller 2025 mask. Both ROMs were run with HLE and a local BIOS. The BIOS runs share the emulator's PPU and are not hardware measurements.
+
+The separate **20 analytical scenes** step the PPU on a silent core after configuring VRAM, OAM, palettes and registers via its bus. They cover normal, flipped and doubled affine masks, transparency, 1D odd-base 8-bpp and 2D row wrapping, screen-edge wrapping, two-mask union, rectangle priority, the OBJ-window mosaic exception, late OAM slots, forced versus window-gated alpha, and sprite priority ties. Each expected frame is generated independently of the core's sprite decoder. The existing scanline sprite budget is a whole-object estimate; this does not establish cycle-exact partial fetches or mid-scanline window behavior.
+
+To supply the ROMs yourself, download the archives from the author. Extract **only** the top-level `test.gba` from each, give them the names below, and put them together. No ROM is added to source control or uploaded by CI.
+
+| Source | Runner filename | ROM SHA-256 |
+| :--- | :--- | :--- |
+| [Priority ZIP](https://github.com/mgba-emu/mgba/files/10573825/test.zip) | `Vulcalien-OBJ-Priority.gba` | `dd54e53372b324fc5c2ab98287045254ff65cc091d305607a6e53898c679a43a` |
+| [Brightness ZIP](https://github.com/user-attachments/files/20661726/test.zip) | `Vulcalien-OBJ-Brightness.gba` | `f14b8ed1d41abe785ec6dddaea251daa045f9c26656ba42358c51fa257003819` |
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --obj-windows C:\GBA\window-tests
+dotnet run --project HeadlessTest -c Release -- --obj-windows C:\GBA\window-tests C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --window-scenes
+```
+
+[Hardware follow-up on transparent vs opaque mask texels](https://codeberg.org/nba-emu/NanoBoyAdvance/issues/275) · [Sprite fetch stages](https://nba-emu.github.io/hw-docs/ppu/sprite.html) · [External ROM runner](../HeadlessTest/WindowChecks.cs) · [Analytical scenes](../HeadlessTest/WindowSceneChecks.cs).
 
 ## Implementation references
 

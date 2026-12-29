@@ -1,7 +1,7 @@
 # Run from any directory on Windows with the .NET 8 SDK. With -Runner, validate
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
-param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom)
+param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -18,6 +18,19 @@ function Get-VerifiedInput([string]$Url, [string]$Name, [string]$Digest) {
         throw "Unexpected SHA-256 for $Name. The pinned input was not executed."
     }
     Write-Host "Verified $Name ($Digest)"
+}
+
+# Read exactly one known member. In particular, never unpack bundled sources,
+# example saves, host executables or paths chosen by an upstream archive.
+function Expand-Rom([string]$Zip, [string]$Entry, [string]$OutputName, [int]$Size) {
+    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $scratch $Zip))
+    try {
+        $member = $archive.GetEntry($Entry)
+        if (-not $member -or $member.Length -ne $Size) { throw "Unexpected layout in $Zip" }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($member, (Join-Path $scratch $OutputName))
+    } finally {
+        $archive.Dispose()
+    }
 }
 
 function Invoke-Check([string[]]$Arguments, [string[]]$RequiredLines = @()) {
@@ -61,13 +74,19 @@ try {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $suite = Join-Path $scratch 'suite.gba'
-    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $scratch 'mgba-r83.zip'))
-    try {
-        $member = $archive.GetEntry('suite.gba')
-        if (-not $member -or $member.Length -ne 524288) { throw 'Unexpected suite archive layout.' }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($member, $suite)
-    } finally {
-        $archive.Dispose()
+    Expand-Rom 'mgba-r83.zip' 'suite.gba' 'suite.gba' 524288
+    if ($IncludeWindowRoms) {
+        Get-VerifiedInput 'https://github.com/mgba-emu/mgba/files/10573825/test.zip' `
+            'priority.zip' 'b61f1256e467733db64863d7b725023131827cdc1326a0b42d8572297801d13b'
+        Get-VerifiedInput 'https://github.com/user-attachments/files/20661726/test.zip' `
+            'brightness.zip' 'bd63ee4d57728892003060cfc89bad1ac29c67b69f345aaad94700f3789720c0'
+        Expand-Rom 'priority.zip' 'test.gba' 'Vulcalien-OBJ-Priority.gba' 3408
+        Expand-Rom 'brightness.zip' 'test.gba' 'Vulcalien-OBJ-Brightness.gba' 1276
+        Invoke-Check -Arguments @('--obj-windows', $scratch) -RequiredLines @(
+            'OBJ-window priority: 64/64 settings (20x20 target and border)',
+            'OBJ-window brightness: 2/2 full frames'
+        )
+        Invoke-Check -Arguments @('--window-scenes') -RequiredLines @('Window compositor scenes: 20/20 (full analytical frames)')
     }
     Invoke-Check -Arguments @($suite, 'all') -RequiredLines @('Automated checks: 6914/6914 (HLE)')
     Invoke-Check -Arguments @($suite, 'video') -RequiredLines @('Video comparisons: 5/5 (not part of ROM score)')
@@ -96,6 +115,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeAffineRom) {
             'Affine BIOS: **1,024/1,024** matrix records and **6/6** complete reference frames (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeWindowRoms) {
+            'Vulcalien OBJ windows: **64/64** priority settings, **2/2** brightness frames. Separate analytical scenes: **20/20**.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

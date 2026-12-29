@@ -30,6 +30,7 @@ Partial Public Class GBACore
     Public Sub RenderFrame()
         Array.Clear(objPaletteOffset)
         Array.Clear(objAttributes)
+        Array.Clear(ObjWinPixelsCache)
         Array.Clear(behindPixels)
 
         ' Disegna il colore di sfondo (Backdrop) - Colore 0 della Palette
@@ -45,10 +46,12 @@ Partial Public Class GBACore
             Next
         End If
 
-        BuildWindowMask()
+        ' Il bit di copertura OBJ-window viene campionato prima del mosaico
+        ' orizzontale del colore. Il mixer delle finestre lo usa senza ricampionarlo.
         For band = 0 To oamBands - 1
             RasterizeSprites(oamSnapshots(band), oamStart(band), oamStart(band + 1))
         Next
+        BuildWindowMask()
         ApplyObjMosaic()
 
         ' Dal fondo al primo piano. A parità di priorità, BG0 copre BG1,
@@ -114,15 +117,20 @@ Partial Public Class GBACore
         For pos = y * 240 To y * 240 + 239
             Dim top = frontPixels(pos)
             Dim color = top And &H7FFF
-            If (WinMaskCache(pos) And 32) <> 0 AndAlso ctrl <> 0 Then
+            If ctrl <> 0 Then
                 Dim layer = top >> 16
-                Dim selected = (layer And first) <> 0
-                Dim transparent = (layer And SemiTransparent) <> 0
                 Dim lower = behindPixels(pos)
-                If (transparent OrElse (mode = 1 AndAlso selected)) AndAlso ((lower >> 16) And second) <> 0 Then
+                Dim secondVisible = ((lower >> 16) And second) <> 0
+                ' L'alpha forzato di un OBJ semitrasparente precede il permesso
+                ' SFX della finestra. Occorre comunque il secondo target visibile.
+                If (layer And SemiTransparent) <> 0 AndAlso secondVisible Then
                     color = Blend555(color, lower, eva, evb)
-                ElseIf mode >= 2 AndAlso selected Then
-                    color = Fade555(color, evy, mode = 2)
+                ElseIf (WinMaskCache(pos) And 32) <> 0 AndAlso (layer And first) <> 0 Then
+                    If mode = 1 AndAlso secondVisible Then
+                        color = Blend555(color, lower, eva, evb)
+                    ElseIf mode >= 2 Then
+                        color = Fade555(color, evy, mode = 2)
+                    End If
                 End If
             End If
             ' Espansione RGB ed eventuale correzione cromatica solo dopo il mixer.

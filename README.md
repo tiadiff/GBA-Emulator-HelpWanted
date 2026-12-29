@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Object-window priorities
+
+In the source build after the Affine Atlas preview, transparent mask texels retain the visible sprite's colour while updating its priority. This fixes the four black holes in the red square in [Vulcalien's hardware comparison](https://github.com/mgba-emu/mgba/issues/2809). The [window report](docs/test-results.md#object-windows-and-sprite-priority) includes the before/after frame, **64/64 priority settings**, both brightness orders and **20/20 separate analytical scenes**. These are not additional checks in the 6,914 mGBA score.
+
 ## Rotating backgrounds and sprites without a BIOS
 
 The HLE core now handles `BgAffineSet` and `ObjAffineSet` using the GBA's fixed-point rules. [Affine Atlas and its test protocol](docs/test-results.md#affine-backgrounds-and-sprites) check all 256 angular steps in four layouts. Six complete rendered poses match a separately calculated image pixel for pixel, including reflected and independently scaled sprites. These checks are separate from the mGBA suite.
@@ -74,7 +78,7 @@ The source build now decodes 4- and 8-bit Huffman assets and applies all three G
 | :--- | :--- |
 | Timing | More hardware comparisons for bus contention, prefetch and interrupts |
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
-| Graphics | Borders of the object window and some blending cases |
+| Graphics | Sub-scanline window-register changes, partial sprite fetches at the line budget and further hardware comparisons |
 | Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
 | Input | Broader controller support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |

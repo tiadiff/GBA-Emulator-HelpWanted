@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--window-scenes"]) return WindowSceneChecks.Run();
+if (args is ["--obj-windows", ..]) return WindowChecks.Run(args);
 if (args is ["--bios-affine" or "--write-affine-rom", ..]) return BiosAffineChecks.Run(args);
 if (args is ["--bios-codecs" or "--write-codec-rom", ..]) return BiosCodecChecks.Run(args);
 if (args is ["--cartridge-roms", ..]) return CartridgeChecks.RunRoms(args);
@@ -24,6 +26,8 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       HeadlessTest --sessions <homebrew ROM directory>");
     Console.Error.WriteLine("       HeadlessTest --cartridge-roms <directory> [16 KiB BIOS]");
     Console.Error.WriteLine("       HeadlessTest --bios-codecs [16 KiB BIOS] | --write-codec-rom <new file>");
+    Console.Error.WriteLine("       HeadlessTest --window-scenes");
+    Console.Error.WriteLine("       " + WindowChecks.Usage);
     Console.Error.WriteLine("       " + BiosAffineChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --self-test");
     return 2;
