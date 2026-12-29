@@ -1,36 +1,36 @@
-# Contributing to VB-GBA-HelpWanted
+# Contributing to VB-GBA
 
-First off, thank you for considering contributing to VB-GBA-HelpWanted! It's people like you that make open-source projects great.
+Thank you for your interest. You can help with code, by testing games, or by explaining something that is not clear in this project.
 
-## 🗺️ Development Roadmap & Areas to Help
+## Where to start
 
-We have made massive progress, implementing core CPU execution, PPU graphics, APU sound, save systems, and a complete debugger suite. However, to achieve a fully complete and accurate GBA emulator, we need help in the following areas:
+The [open tasks](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) say what is missing, which files to look at and how to know that the work is done. Those marked [good first issue](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) do not need experience with emulators.
 
-1. **Cycle-Accurate Timings & Memory Waitstates**:
-   - Simulation of sequential (S) and non-sequential (N) memory access cycles based on GBATEK.
-   - Simulation of the CPU Prefetch Buffer.
-2. **Accurate DMA Stalling**:
-   - Implementing proper CPU stalling during DMA transfers instead of running them instantly.
-3. **PPU (Graphics) Edge Cases**:
-   - Fixing specific rendering edge cases, such as custom ObjWindow clipping boundaries and blending behavior.
-4. **Real Time Clock (RTC)**:
-   - Implementing hardware RTC emulation for games like Pokémon (Ruby/Sapphire/Emerald) which rely on real-world time.
-5. **Input & Gamepad Support**:
-   - Adding gamepad/controller support via XInput or DirectInput.
-6. **Testing & Verification**:
-   - Testing GBA test suites (e.g., armwrestler, mGBA tests) and identifying failing instructions, timings, or memory accesses.
-7. **Performance & Refactoring**:
-   - Optimizing execution loops, profiling VB.NET rendering overhead, and general codebase cleanup.
+Before you begin something large, write a comment in the issue, so that two people do not do the same work. If you have a question, open an issue or a [discussion](https://github.com/tiadiff/GBA-Emulator-HelpWanted/discussions). English and Italian are both fine.
 
-## How to Submit Changes
+## Set up the project
 
-1. **Fork the repository**
-2. **Create a new branch** (`git checkout -b feature/my-awesome-feature`)
-3. **Commit your changes** (`git commit -m 'Add some feature'`)
-4. **Push to the branch** (`git push origin feature/my-awesome-feature`)
-5. **Open a Pull Request**
+1. Fork the repository and clone your fork.
+2. Open `WinFormsApp1.sln` in Visual Studio 2022 with *.NET desktop development*, or build it from the command line:
 
-## Comunica con noi
+   ```powershell
+   dotnet build WinFormsApp1.vbproj -c Release
+   ```
 
-Sentiti libero di aprire una **Issue** o una **Discussion** (se abilitata) nel repository per discutere di cosa vorresti implementare o se hai bisogno di aiuto per capire l'architettura.
+3. Use *Release* to play: *Debug* is much slower.
 
+The emulator is the class `GBACore`, divided into many files in the folder `Core`. The [code map](README.md#code-map) tells what each folder contains. Everything about the hardware is in [GBATEK](https://problemkaputt.de/gbatek.htm).
+
+## Test your changes
+
+- Try at least two games that worked before.
+- For the processor, the timing and the memory, run the [mGBA test suite](https://github.com/mgba-emu/suite) or the [test ROMs by jsmolka](https://github.com/jsmolka/gba-tests), and write in the pull request what changed.
+- The windows of the *Debug* menu show registers, memory, sprites, tiles and sound while the game runs.
+
+## Send a pull request
+
+1. Create a branch from `main`, for example `feature/gamepad`.
+2. Keep each pull request to one subject.
+3. Tell what you changed, why, and with which games or test ROMs you tried it.
+
+Never add games, BIOS files or links to them, not even in an issue.

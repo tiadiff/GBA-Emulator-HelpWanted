@@ -1,58 +1,76 @@
-# VB-GBA-HelpWanted 🎮
+# VB-GBA: a Game Boy Advance emulator written in VB.NET
 
-VB-GBA-HelpWanted is an experimental Game Boy Advance (GBA) emulator written entirely in **VB.NET**. 
+![Help wanted](https://img.shields.io/badge/help-wanted-159818)
+![VB.NET on .NET 8](https://img.shields.io/badge/VB.NET-.NET%208-512BD4)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
 
-This project has recently made massive progress in its development! The core components (CPU, Memory, Graphics) are highly functional, with recent fixes enabling complex 3D raycasting games like **GTA Advance** to run smoothly without crashing.
+VB-GBA is a Game Boy Advance emulator written from scratch in Visual Basic .NET. The processor, the graphics and the sound are all in this repository, in readable code: there is no emulation library underneath. It already runs commercial games such as *GTA Advance*. What is missing is accuracy, and that is where **you can help**.
 
-<img width="1910" height="1006" alt="Screenshot 2026-06-15 173153" src="https://github.com/user-attachments/assets/0e84429d-7c68-4e39-8b4d-1d993b645d2d" />
+![VB-GBA with a game running and its debug windows open: disassembler, memory, I/O registers, palettes, tiles and sprites](docs/images/gba-emulator-debugger-vbnet.png)
 
-## 🤝 We Need Your Help!
+[Run it](#run-it) · [What is missing](#what-is-missing) · [Code map](#code-map) · [Open tasks](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
 
-This project is a work in progress and we are looking for passionate developers, retro-gaming enthusiasts, and VB.NET wizards to join the effort! 
+## What works
 
-Whether you're an expert in emulator development or simply want to learn more about the GBA architecture, your contributions are welcome. We still need help with:
-- Perfecting PPU (Graphics) edge cases and ObjWindow clipping
-- Improving audio (APU) DMA synchronization
-- Further general debugging and refactoring
+- **Processor:** ARM7TDMI, with the ARM and Thumb instruction sets.
+- **Graphics:** tiled, affine and bitmap backgrounds, sprites, windows, alpha blending and brightness.
+- **Sound:** the four channels of the Game Boy and the two DirectSound channels. Each one can be muted.
+- **BIOS:** optional. Without a BIOS file its functions are emulated.
+- **Saves:** EEPROM, SRAM and Flash in `.sav` files, and nine save states.
+- **Comfort:** drag and drop, recent games, window from 1x to 4x, fast-forward, configurable keys.
+- **Debugging:** disassembler, memory, I/O registers, tiles, tilemaps, sprites, blending, sound channels and an oscilloscope, each in its own window.
 
-### 🌟 Recent Milestones Achieved:
-- ✅ **Game Saves:** Full support for EEPROM, SRAM, and Flash memory backup (.sav files) with background auto-save.
-- ✅ **Save States:** Functionality to save and load instantaneous emulator states (up to 9 slots).
-- ✅ **UI & UX Improvements:** Drag & drop ROM loading, accurate Window Scaling (1x-4x), Pause/Resume, and smart audio mute on background.
-- ✅ Fixed compilation errors related to array syntax formatting (VB.NET trailing commas).
-- ✅ Fixed CPU Instruction Fetch alignment (resolved crashes to BIOS)
-- ✅ Implemented fast HLE for Math SWIs (Div, DivArm, Sqrt) bypassing BIOS bugs
-- ✅ Fixed CycleCount accumulator preventing infinite loops in heavy ARM games
-- ✅ Corrected HBlank IRQ generation and VBlank DISPSTAT timings
-- ✅ **Advanced PPU Features:** Complete Color Special Effects (Alpha Blending, Brightness increase/decrease) and Window clipping.
-- ✅ **Full APU (Audio):** Complete implementation of PSG channels 1-4 (Square, Wave, Noise) and accurate DirectSound mixing, including isolated channel toggling.
-- ✅ **Debugger Suite:** Added a comprehensive set of resizable debug windows (CPU Disassembler, APU Viewer, VRAM & OAM Viewer, Tilemap Viewer, IO Registers, etc.).
-- ✅ **Advanced Emulator Settings:** Introduced "Hardcore" settings such as Hardware Sprite Limit enforcing, GBA LCD Color Correction matrix, Fast-Forwarding, and manual Save Type override.
+## What is missing
 
-## 🗺️ Development Roadmap (What's Missing)
-To achieve a fully complete and accurate GBA emulator, the following features and systems still need to be implemented:
-- **Cycle-Accurate Timings:** Implementing Memory Waitstates and CPU Prefetch Buffer simulation.
-- **Accurate DMA:** Stalling the CPU correctly during DMA transfers rather than executing them instantly.
-- **Game Saves & RTC:** Real Time Clock (RTC) for games like Pokémon (Hardware saves are already implemented!).
-- **Input:** Gamepad/Controller support.
+| Area | What to do |
+| :--- | :--- |
+| Timing | Wait states of the memory and the prefetch buffer of the processor |
+| DMA | Stop the processor during a transfer, instead of doing it in no time |
+| Graphics | Borders of the object window and some blending cases |
+| Clock | The real-time clock of the cartridges, used by games such as Pokémon Ruby and Sapphire |
+| Input | Game controllers |
+| Tests | Run the public test ROMs and write down what fails |
 
-Check out our [CONTRIBUTING.md](CONTRIBUTING.md) to see how you can get involved.
+You do not need to know the GBA already. The debug windows show what the machine is doing at every moment, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to begin.
 
-## 🚀 Getting Started
+## Run it
 
-### Prerequisites
-- Visual Studio 2022 (or newer) with .NET desktop development workload
-- Windows OS (for WinForms UI)
+You need Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), or Visual Studio 2022.
 
-### Building
-1. Clone the repository: `git clone https://github.com/tiadiff/VB.NET-GBAEmulator-HelpWanted.git`
-2. Open `WinFormsApp1.sln` in Visual Studio
-3. Build the solution (Ctrl+Shift+B)
-4. Run the project (F5)
+```powershell
+git clone https://github.com/tiadiff/GBA-Emulator-HelpWanted.git
+cd GBA-Emulator-HelpWanted
+dotnet run --project WinFormsApp1.vbproj -c Release
+```
 
-## 📁 Project Structure
-- `GBACore.vb`: Main emulator core class
-- `GBACore.CPU.*.vb`: ARM7TDMI CPU implementation
-- `GBACore.Memory.vb`: Memory Map and Memory Access
-- `GBACore.Graphics.vb`: PPU Implementation
-- `Form1.vb`, `DebuggerForm.vb`, `MemoryViewerForm.vb`: WinForms UI and Debugging Tools
+Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and no BIOS are included.
+
+| Game Boy Advance | Key |
+| :--- | :--- |
+| D-pad | Arrows |
+| A, B, L, R | `A`, `B`, `L`, `R` |
+| Start, Select | `Enter`, `Space` |
+| Fast-forward | `Tab` |
+
+*Options > Settings* changes them.
+
+## Code map
+
+| Folder | Contents |
+| :--- | :--- |
+| `Core/CPU` | ARM and Thumb instructions, BIOS functions |
+| `Core/Memory` | Memory map, reads and writes, DMA |
+| `Core/Graphics` | Backgrounds, sprites, windows and blending |
+| `Core/APU` | Sound channels and mixing |
+| `Core` | Main loop, interrupts, timers, loading, save states |
+| `UI` | The window of the game and the debug windows |
+| `Config` | Settings, kept in `config.json` |
+
+Useful references: [GBATEK](https://problemkaputt.de/gbatek.htm), the hardware documentation by Martin Korth, and the [mGBA test suite](https://github.com/mgba-emu/suite).
+
+## Related projects
+
+- [GBZ](https://github.com/tiadiff/GameBoy-Emulator), a Game Boy emulator for Windows in C#.
+- [DSZ](https://github.com/tiadiff/Nintendo-DS-Emulator), a Nintendo DS emulator for Windows with the melonDS core.
+
+Game Boy Advance is a trademark of Nintendo. This project is not affiliated with Nintendo.

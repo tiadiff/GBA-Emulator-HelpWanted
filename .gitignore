@@ -7,3 +7,10 @@
 *.userosscache
 *.sln.docstates
 packages/
+
+# Games, console files and personal settings
+*.gba
+*.sav
+*.bios
+gba_bios.bin
+config.json
