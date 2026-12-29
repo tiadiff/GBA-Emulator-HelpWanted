@@ -67,7 +67,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 | Start, Select | `Enter`, `Space` |
 | Fast-forward | `Tab` |
 
-*Options > Settings* changes them.
+*Options > Settings* changes them. An Xbox controller works too: A for A, B or X for B, LB and RB for L and R, the D-pad or the left stick to move.
 
 ## Code map
 
