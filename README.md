@@ -4,6 +4,7 @@
 [![Windows x64 release](https://img.shields.io/badge/Windows_x64-download-2369ba)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83)
 ![VB.NET on .NET 8](https://img.shields.io/badge/VB.NET-.NET%208-512BD4)
 [![Contributors welcome](https://img.shields.io/badge/contributors-welcome-7851ac)](CONTRIBUTING.md)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [![VB-GBA test results, including 2020 timing checks, 1256 DMA checks and 1026 timer checks](docs/images/vb-gba-mgba-r83.png)](docs/test-results.md)
 
@@ -88,4 +89,6 @@ Useful references: [GBATEK](https://problemkaputt.de/gbatek.htm), the hardware d
 - [GBZ](https://github.com/tiadiff/GameBoy-Emulator), a Game Boy emulator for Windows in C#.
 - [DSZ](https://github.com/tiadiff/Nintendo-DS-Emulator), a Nintendo DS emulator for Windows with the melonDS core.
 
-Game Boy Advance is a trademark of Nintendo. This project is not affiliated with Nintendo.
+## License
+
+[MIT](LICENSE). Game Boy Advance is a trademark of Nintendo. This project is not affiliated with Nintendo.
