@@ -27,7 +27,9 @@ Partial Public Class GBACore
         frameReady = False
 
         Dim wasHalted = IsHalted
-        If Not IsHalted Then
+        If Not IsHalted AndAlso suspendedSwi.Kind <> BiosWait.None AndAlso R(15) = HleResumePC Then
+            ResumeHleSWI()
+        ElseIf Not IsHalted Then
             ExePC = R(15)
             
             If DebuggerPaused Then Return True ' Force exit frame loop
@@ -66,7 +68,10 @@ Partial Public Class GBACore
             If pipelineEmpty Then RefillPipeline()
             nextDataAddress = UInteger.MaxValue
             loadPending = False
-            If ExePC < &H4000 Then biosLatch = PrefetchBus()
+            If ExePC < &H4000 Then
+                ' Lo stub IRQ HLE termina a 13Ch; il latch sopravvive al ritorno.
+                biosLatch = If(Not UseBIOS AndAlso ExePC = &H13CUI, &HE55EC002UI, PrefetchBus())
+            End If
             If ThumbMode Then
                 ExePC = ExePC And Not 1UI
                 FetchCycles(ExePC + 4UI, False)

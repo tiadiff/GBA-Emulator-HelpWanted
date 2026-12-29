@@ -7,15 +7,17 @@
 [![Contributors welcome](https://img.shields.io/badge/contributors-welcome-7851ac)](CONTRIBUTING.md)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[![VB-GBA: 19 hardware diagnostic ROMs passed, 6914 mGBA v0-r83 checks and 5 video comparisons. ARM and PPU DMA output on the right.](docs/images/vb-gba-hw19.png)](docs/test-results.md)
+[![VB-GBA running in HLE mode without a BIOS: 6,914 mGBA checks, 19 hardware ROMs and five video comparisons passed.](docs/images/vb-gba-hle.png)](docs/test-results.md)
 
 **VB-GBA** is a Game Boy Advance emulator and debugger for Windows. The ARM7TDMI CPU, memory bus, graphics and audio are implemented in Visual Basic .NET. There is no external emulation core. Step through an ARM or Thumb instruction, inspect a tilemap, or see what happens to a timer while DMA owns the bus.
 
 [Download for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) · [Build from source](#run-it) · [Reproduce the tests](docs/test-results.md) · [Contribute](CONTRIBUTING.md)
 
-## 19 hardware test ROMs passed. All 6,914 mGBA checks still pass.
+## The same test scores with or without a BIOS file
 
-A new set of diagnostics caught problems the mGBA suite did not: an unaligned Thumb load from the stack, a DMA transfer that started one cycle late, and a video capture that never finished. The fixes are in the emulator core. The Windows download now includes the test runner, too.
+In this source revision the built-in BIOS emulation (HLE) passes **6,914 of 6,914** automated mGBA checks, up from 6,115. We fixed integer math and its cycle costs, unaligned memory transfers, interrupt waits and LZ77 decompression. The HLE run needs no firmware file. We repeated the tests with an original GBA BIOS and obtained the same scores.
+
+Build this revision to reproduce HLE results. The earlier HW19 download requires a BIOS for the full hardware test run.
 
 | What we ran | Result |
 | :--- | ---: |
@@ -24,7 +26,7 @@ A new set of diagnostics caught problems the mGBA suite did not: an unaligned Th
 | [mGBA test suite v0-r83](https://github.com/mgba-emu/suite) · automated checks | **6,914 / 6,914** |
 | mGBA video comparisons · zero differing pixels | **5 / 5** |
 
-We used an original GBA BIOS and a fresh instance per ROM or test group. Nine more visual or measurement ROMs have no automatic verdict and are not in the score. These are test results, **not a claim of 100% game compatibility**.
+Both runs used a fresh instance per ROM or test group. Nine more visual or measurement ROMs have no automatic verdict and are not in the score. These are test results, **not a claim of 100% game compatibility**.
 
 [Reproduce the results](docs/test-results.md) · [See all 11 mGBA score rows](docs/images/vb-gba-mgba-r83.png) · [Report a reproducible issue](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues/new)
 
@@ -50,7 +52,7 @@ We used an original GBA BIOS and a fresh instance per ROM or test group. Nine mo
 | Graphics | Borders of the object window and some blending cases |
 | Clock | The real-time clock of the cartridges, used by games such as Pokémon Ruby and Sapphire |
 | Input | Broader controller support and configurable gamepad bindings |
-| Tests | Check more ROMs, newer suite revisions, HLE and continuous-session behavior |
+| Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
 
 You do not need to know the GBA already. The [open issues](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues) and [contribution guide](CONTRIBUTING.md) explain how to begin.
 

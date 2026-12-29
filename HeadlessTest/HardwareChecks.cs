@@ -34,12 +34,15 @@ internal static class HardwareChecks
 
     public static int Run(string[] args)
     {
-        if (args.Length != 3 || !File.Exists(args[2]) || new FileInfo(args[2]).Length != 16384)
+        if (args.Length is < 2 or > 3 ||
+            (args.Length == 3 && (!File.Exists(args[2]) || new FileInfo(args[2]).Length != 16384)))
         {
-            Console.Error.WriteLine("Usage: HeadlessTest --hardware <ROM directory or zip> <16 KiB BIOS>");
+            Console.Error.WriteLine("Usage: HeadlessTest --hardware <ROM directory or zip> [16 KiB BIOS]");
             return 2;
         }
 
+        string? bios = args.Length == 3 ? args[2] : null;
+        Console.WriteLine(bios == null ? "Firmware: HLE (no BIOS)" : "Firmware: local BIOS");
         string scratch = Path.Combine("TestResults", $"hardware-{Guid.NewGuid():N}");
         try
         {
@@ -59,7 +62,7 @@ internal static class HardwareChecks
                 }
                 var core = new GBACore();
                 core.APU = new GBACore.GBA_APU(core, playAudio: false);
-                core.LoadTestROM(path, args[2]);
+                core.LoadTestROM(path, bios);
                 return core;
             }
 

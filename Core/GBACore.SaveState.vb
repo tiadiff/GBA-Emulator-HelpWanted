@@ -47,6 +47,7 @@ Partial Public Class GBACore
     ' Coda opzionale: i file precedenti finiscono dopo IsHalted o dopo i latch.
     ' Gli stati si salvano fra istruzioni, non durante una coppia lettura/scrittura DMA.
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
+    Private Const HleStateV1 As UInteger = &H31454C48UI ' HLE1
 
     Private Sub WriteClockState(writer As BinaryWriter)
         writer.Write(ClockStateV1)
@@ -73,9 +74,17 @@ Partial Public Class GBACore
         writer.Write(BG3InternalX)
         writer.Write(BG3InternalY)
         writer.Write(captureRunning)
+        If suspendedSwi.Kind <> BiosWait.None Then
+            writer.Write(HleStateV1)
+            writer.Write(CByte(suspendedSwi.Kind))
+            writer.Write(suspendedSwi.ReturnPC)
+            writer.Write(suspendedSwi.ReturnStatus)
+            writer.Write(suspendedSwi.Mask)
+        End If
     End Sub
 
     Private Sub ReadClockState(reader As BinaryReader)
+        suspendedSwi = Nothing
         dmaActive = 0
         captureRunning = False
         If reader.BaseStream.Position = reader.BaseStream.Length OrElse reader.ReadUInt32() <> ClockStateV1 Then
@@ -118,6 +127,14 @@ Partial Public Class GBACore
         BG3InternalX = reader.ReadInt32()
         BG3InternalY = reader.ReadInt32()
         If reader.BaseStream.Position < reader.BaseStream.Length Then captureRunning = reader.ReadBoolean()
+        ' Coda presente solo durante una SWI HLE sospesa. Un vecchio salvataggio
+        ' non deve ereditare la continuazione di un'altra sessione.
+        If reader.BaseStream.Length - reader.BaseStream.Position >= 15 AndAlso reader.ReadUInt32() = HleStateV1 Then
+            suspendedSwi = New HleContinuation With {
+                .Kind = CType(reader.ReadByte(), BiosWait), .ReturnPC = reader.ReadUInt32(),
+                .ReturnStatus = reader.ReadUInt32(), .Mask = reader.ReadUInt16()
+            }
+        End If
     End Sub
 
     Public Sub SaveState(path As String)

@@ -162,6 +162,7 @@ Partial Public Class GBACore
         IsRunning = False
         IsHalted = False
         BatteryModified = False
+        suspendedSwi = Nothing
         HLEStates.Clear()
         HLECounter = 0
         InternalVCount = 0

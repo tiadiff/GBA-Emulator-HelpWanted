@@ -1,5 +1,3 @@
-Imports System.IO
-
 Partial Public Class GBACore
     Private Sub HandleSWI(id As Integer)
         If id >= &H2B Then
@@ -8,7 +6,7 @@ Partial Public Class GBACore
 
         If UseBIOS Then
             Dim retAddr = ExePC + If(ThumbMode, 2UI, 4UI)
-            
+
             Dim oldCPSR = CPSR
             CPSR = (CPSR And Not &H1FUI) Or &H13UI ' SVC mode
             CPSR = CPSR Or &H80UI ' Disable IRQ
@@ -26,7 +24,7 @@ Partial Public Class GBACore
                 Dim retAddr = ExePC + If(ThumbMode, 2UI, 4UI)
                 Dim magicAddr = &HF0000000UI Or HLECounter
                 HLECounter += 1
-                
+
                 HLEStates(magicAddr) = New HLEState With {
                     .ReturnCPSR = CPSR,
                     .ReturnPC = retAddr,
@@ -36,7 +34,7 @@ Partial Public Class GBACore
                 CPSR = (CPSR And Not &H1FUI) Or &H1FUI ' System mode
                 R(14) = magicAddr
                 R(11) = CUInt(id)
-                
+
                 If (customHandler And 1) <> 0 Then
                     ThumbMode = True
                     R(15) = customHandler And Not 1UI
@@ -49,9 +47,80 @@ Partial Public Class GBACore
             Return
         End If
 
+        Dim returnPC = R(15)
+        ' Il dispatcher legge il numero del servizio nella memoria del chiamante.
+        Dim serviceByte = ExePC + If(ThumbMode, 0UI, 2UI)
+        BreakFetchSequence()
+        ExePC = &H8UI
+        AdvanceHardware(BusClocks(serviceByte, False, False))
+
         Select Case id
             Case &H0 ' SoftReset
-                ExePC = 0
+                Dim bootRam = IRAM(&H7FFA) <> 0
+                Array.Clear(IRAM, &H7E00, &H200)
+                Array.Clear(UserRegs)
+                CPSR = &H1FUI
+                IRQRegs(0) = &H3007FA0UI
+                SVCRegs(0) = &H3007FE0UI
+                R(13) = &H3007F00UI
+                R(15) = If(bootRam, &H2000000UI, &H8000000UI)
+                Return
+
+            Case &H1 ' RegisterRamReset
+                Dim flags = R(0) And &HFF
+                If (flags And 1) <> 0 Then Array.Clear(WRAM, 0, WRAM.Length)
+                If (flags And 2) <> 0 Then Array.Clear(IRAM, 0, &H7E00) ' Lascia intatti gli ultimi 512 byte (Stack)
+                If (flags And 4) <> 0 Then Array.Clear(PaletteRAM, 0, PaletteRAM.Length)
+                If (flags And 8) <> 0 Then Array.Clear(VRAM, 0, VRAM.Length)
+                If (flags And 16) <> 0 Then
+                    Array.Clear(OAM, 0, OAM.Length)
+                    oamDirty = True
+                End If
+                ' Nota: flag per SIO, Sound e OtherRegs per ora ignorati.
+
+            Case &H2 ' Halt
+                AdvanceHardware(35)
+                SuspendHleSWI(BiosWait.Halt)
+                Return
+            Case &H4, &H5 ' IntrWait / VBlankIntrWait
+                BiosIntrWait(id = &H5)
+                Return
+            Case &H6, &H7 ' Div / DivArm
+                BiosDiv(id = &H7)
+            Case &H8
+                BiosSqrt()
+            Case &H9
+                Dim clocks As Integer = 0
+                R(0) = CUInt(FixedAtan(CInt(R(0)), clocks))
+                AdvanceHardware(clocks)
+            Case &HA
+                BiosAtan2()
+            Case &HB, &HC
+                BiosCpuSet(id = &HC)
+                If IsHalted Then Return
+
+            Case &HF ' ObjAffineSet - compute affine parameters from scale/angle
+                Dim count = CInt(R(2))
+                Dim stride = CInt(R(3))
+                Dim srcA = R(0)
+                Dim dstA = R(1)
+                For idx = 0 To count - 1
+                    Dim sx = CShort(Read16(srcA))
+                    Dim sy = CShort(Read16(srcA + 2UI))
+                    Dim theta = CUShort(Read16(srcA + 4UI))
+                    Dim a = theta / 65536.0 * 2.0 * Math.PI
+                    Dim cosA = CShort(Math.Round(Math.Cos(a) * 256.0))
+                    Dim sinA = CShort(Math.Round(Math.Sin(a) * 256.0))
+                    ' pa = sx * cos, pb = -sx * sin, pc = sy * sin, pd = sy * cos
+                    Write16(dstA, CUShort(CShort(sx * cosA / 256)))
+                    Write16(dstA + CUInt(stride), CUShort(CShort(-sx * sinA / 256)))
+                    Write16(dstA + CUInt(stride * 2), CUShort(CShort(sy * sinA / 256)))
+                    Write16(dstA + CUInt(stride * 3), CUShort(CShort(sy * cosA / 256)))
+                    srcA += 8UI : dstA += CUInt(stride * 4)
+                Next
+
+            Case &H11, &H12
+                BiosLz77(id = &H12)
 
             Case &H1D ' SoundDriverVSync
                 ' An extremely short system call that resets the sound DMA.
@@ -109,164 +178,98 @@ Partial Public Class GBACore
                         End If
                     Next
                 End If
-                    ThumbMode = False
-                    R(15) = 4
+        End Select
+        FinishHleSWI(returnPC)
+    End Sub
 
-                Case &H1 ' RegisterRamReset
-                    Dim flags = R(0) And &HFF
-                    If (flags And 1) <> 0 Then Array.Clear(WRAM, 0, WRAM.Length)
-                    If (flags And 2) <> 0 Then Array.Clear(IRAM, 0, &H7E00) ' Lascia intatti gli ultimi 512 byte (Stack)
-                    If (flags And 4) <> 0 Then Array.Clear(PaletteRAM, 0, PaletteRAM.Length)
-                    If (flags And 8) <> 0 Then Array.Clear(VRAM, 0, VRAM.Length)
-                    If (flags And 16) <> 0 Then
-                        Array.Clear(OAM, 0, OAM.Length)
-                        oamDirty = True
-                    End If
-                    ' Nota: flag per SIO, Sound e OtherRegs per ora ignorati.
+    Private Sub FinishHleSWI(returnPC As UInteger)
+        biosLatch = &HE3A02004UI ' Prefetch protetto dopo il rientro dalla SWI
+        R(15) = returnPC
+        ExePC = returnPC
+    End Sub
 
-                Case &H2 ' Halt - halt CPU until any enabled IRQ fires
-                    IsHalted = True
+    ' Una SWI bloccante non esegue di nuovo l'istruzione chiamante. L'IRQ può
+    ' entrare e tornare normalmente, poi si completa il servizio sospeso.
+    Private Const HleResumePC As UInteger = &H8UI
+    Private Enum BiosWait As Byte
+        None
+        Halt
+        IntrWait
+        Copy
+        CopyDma
+    End Enum
 
-                Case &H3 ' WaitByLoop
-                    ' Non facciamo nulla: il loop consumerebbe cicli reali, qua ritorniamo istantaneamente.
-                    
+    Private Structure HleContinuation
+        Public ReturnPC As UInteger
+        Public ReturnStatus As UInteger
+        Public Kind As BiosWait
+        Public Mask As UShort
+    End Structure
+    Private suspendedSwi As HleContinuation
 
-                Case &H4 ' IntrWait - wait for specific interrupt
-                    Write16(&H4000208, 1) ' Il BIOS riabilita IME prima di HALT
-                    ' R0: 0 = return if already pending, 1 = discard pending and wait for new
-                    ' R1: bitmask of interrupt flags to wait for
-                    Dim waitFlags = CUShort(R(1) And &HFFFF)
-                    If R(0) = 1 Then
-                        ' Discard any currently pending flags that match in BIOS flags (03007FF8)
-                        Dim curBiosIF = Read16(&H3007FF8)
-                        Write16(&H3007FF8, CUShort(curBiosIF And Not waitFlags))
-                        R(0) = 0 ' Previene loop infinito di discard se dobbiamo ri-eseguire
-                    End If
-                    
-                    Dim currentBiosIF = Read16(&H3007FF8)
-                    If (currentBiosIF And waitFlags) = 0 Then
-                        ' Non ancora arrivato: torniamo indietro col PC per ri-eseguire la SWI
-                        If ThumbMode Then R(15) -= 2 Else R(15) -= 4
-                        IsHalted = True
-                    End If
+    Private Sub SuspendHleSWI(kind As BiosWait, Optional mask As UShort = 0)
+        suspendedSwi = New HleContinuation With {
+            .ReturnPC = R(15), .ReturnStatus = CPSR, .Kind = kind, .Mask = mask
+        }
+        CPSR = (CPSR And Not &H3FUI) Or &H1FUI
+        R(15) = HleResumePC
+        IsHalted = True
+    End Sub
 
-                Case &H5 ' VBlankIntrWait - halt until VBlank fires
-                    ' VBlankIntrWait is equivalent to IntrWait(1, 1)
-                    Write16(&H4000208, 1)
-                    Dim ie = Read16(&H4000200)
-                    Write16(&H4000200, CUShort(ie Or 1US)) ' Assicura che VBlank IRQ sia abilitato in hardware
-                    
-                    ' Simula IntrWait con R0=1, R1=1
-                    If R(0) <> 0 Then ' Usiamo R(0) come flag temporaneo o lo forziamo a 1 la prima volta
-                        Dim curBiosIF = Read16(&H3007FF8)
-                        Write16(&H3007FF8, CUShort(curBiosIF And Not 1US))
-                        R(0) = 0
-                    End If
+    Private Function TakeBiosFlags(mask As UShort) As UShort
+        ' IE/IF appartengono all'hardware. La ISR del gioco registra invece
+        ' gli eventi in IWRAM: consumare solo quelli richiesti dal chiamante.
+        Dim flags = Read16(&H3007FF8UI)
+        Dim matched As UShort = flags And mask
+        If matched <> 0 Then Write16(&H3007FF8UI, flags And Not matched)
+        Return matched
+    End Function
 
-                    Dim currentBiosIF2 = Read16(&H3007FF8)
-                    If (currentBiosIF2 And 1US) = 0 Then
-                        If ThumbMode Then R(15) -= 2 Else R(15) -= 4
-                        IsHalted = True
-                    Else
-                        R(0) = 1 ' Ripristina per chiamate future
-                    End If
+    Private Sub BiosIntrWait(vblank As Boolean)
+        If vblank Then
+            R(0) = 1UI
+            R(1) = 1UI
+        End If
+        Dim mask = CUShort(R(1))
+        Dim discard = R(0) <> 0
+        Dim matched = TakeBiosFlags(mask)
+        Write16(&H4000208UI, 1US)
+        If Not discard AndAlso matched <> 0 Then
+            R(0) = matched
+            R(3) = 0UI
+            AdvanceHardware(79)
+            FinishHleSWI(R(15))
+            Return
+        End If
+        AdvanceHardware(If(vblank, 55, If(discard, 53, 59)))
+        SuspendHleSWI(BiosWait.IntrWait, mask)
+    End Sub
 
-                Case &H6 ' Div - signed integer division
-                    Dim n = CInt(R(0))
-                    Dim d = CInt(R(1))
-                    If d <> 0 Then
-                        If n = Integer.MinValue AndAlso d = -1 Then
-                            R(0) = CUInt(n)
-                            R(1) = 0
-                            R(3) = CUInt(n)
-                        Else
-                            R(0) = CUInt(n \ d)
-                            R(1) = CUInt(n Mod d)
-                            R(3) = CUInt(Math.Abs(n \ d))
-                        End If
-                    End If
-
-                Case &H7 ' DivArm - like Div but swapped args
-                    Dim d = CInt(R(0))
-                    Dim n = CInt(R(1))
-                    If d <> 0 Then
-                        If n = Integer.MinValue AndAlso d = -1 Then
-                            R(0) = CUInt(n)
-                            R(1) = 0
-                            R(3) = CUInt(n)
-                        Else
-                            R(0) = CUInt(n \ d)
-                            R(1) = CUInt(n Mod d)
-                            R(3) = CUInt(Math.Abs(n \ d))
-                        End If
-                    End If
-
-                Case &H8 ' Sqrt - unsigned integer square root
-                    R(0) = CUInt(CInt(Math.Sqrt(CDbl(R(0)))))
-
-                Case &H9 ' ArcTan - arctan(R0 / 16384) in 32768ths of a circle
-                    Dim tanVal = CShort(R(0) And &HFFFF) / 16384.0
-                    R(0) = CUInt(CShort(Math.Atan(tanVal) / Math.PI * 32768.0))
-
-                Case &HA ' ArcTan2 - atan2(R1, R0), full 360 degree range
-                    Dim ay = CShort(R(1) And &HFFFF)
-                    Dim ax = CShort(R(0) And &HFFFF)
-                    Dim angle = Math.Atan2(CDbl(ay), CDbl(ax)) / (2.0 * Math.PI) * 65536.0
-                    If angle < 0 Then angle += 65536.0
-                    R(0) = CUInt(CUShort(angle))
-
-                Case &HB, &HC ' CpuSet, CpuFastSet - memory copy/fill
-                    Dim src = R(0)
-                    Dim dst = R(1)
-                    Dim len = R(2) And &H1FFFFF
-                    If len = 0 Then len = &H200000
-                    Dim fix = (R(2) And &H1000000) <> 0
-                    Dim is32 = (id = &HC) OrElse ((id = &HB) AndAlso (R(2) And &H4000000) <> 0)
-                    
-                    ' CpuFastSet length is specified in words, but the hardware ignores the lowest 3 bits.
-                    ' So it copies in blocks of 8 words.
-                    If id = &HC Then
-                        len = (len \ 8UI) * 8UI
-                    End If
-                    
-                    Dim stepSz = If(is32, 4, 2)
-                    If is32 Then len *= 4 Else len *= 2
-
-                    For i = 0 To len - 1 Step stepSz
-                        If stepSz = 4 Then
-                            Dim val32 = Read32(src)
-                            Write32(dst + CUInt(i), val32)
-                            If Not fix Then src += 4
-                        Else
-                            Dim val16 = Read16(src)
-                            Write16(dst + CUInt(i), val16)
-                            If Not fix Then src += 2
-                        End If
-                    Next
-
-                Case &HF ' ObjAffineSet - compute affine parameters from scale/angle
-                    Dim count = CInt(R(2))
-                    Dim stride = CInt(R(3))
-                    Dim srcA = R(0)
-                    Dim dstA = R(1)
-                    For idx = 0 To count - 1
-                        Dim sx = CShort(Read16(srcA))
-                        Dim sy = CShort(Read16(srcA + 2UI))
-                        Dim theta = CUShort(Read16(srcA + 4UI))
-                        Dim a = theta / 65536.0 * 2.0 * Math.PI
-                        Dim cosA = CShort(Math.Round(Math.Cos(a) * 256.0))
-                        Dim sinA = CShort(Math.Round(Math.Sin(a) * 256.0))
-                        ' pa = sx * cos, pb = -sx * sin, pc = sy * sin, pd = sy * cos
-                        Write16(dstA, CUShort(CShort(sx * cosA / 256)))
-                        Write16(dstA + CUInt(stride), CUShort(CShort(-sx * sinA / 256)))
-                        Write16(dstA + CUInt(stride * 2), CUShort(CShort(sy * sinA / 256)))
-                        Write16(dstA + CUInt(stride * 3), CUShort(CShort(sy * cosA / 256)))
-                        srcA += 8UI : dstA += CUInt(stride * 4)
-                    Next
-                
-                Case Else
-                    ' Già gestito in cima se id >= 0x2A
-
-            End Select
+    Private Sub ResumeHleSWI()
+        ExePC = HleResumePC
+        If suspendedSwi.Kind = BiosWait.IntrWait Then
+            Dim matched = TakeBiosFlags(suspendedSwi.Mask)
+            Write16(&H4000208UI, 1US)
+            If matched = 0 Then
+                ' Un IRQ non richiesto può risvegliare HALT, ma non IntrWait.
+                AdvanceHardware(19)
+                IsHalted = True
+                Return
+            End If
+            R(0) = matched
+            R(3) = 0UI
+            AdvanceHardware(42)
+        ElseIf suspendedSwi.Kind = BiosWait.Halt Then
+            AdvanceHardware(19)
+        ElseIf suspendedSwi.Kind = BiosWait.CopyDma Then
+            ' L'interruzione ha già ricaricato la pipeline al ritorno dalla ISR.
+            AdvanceHardware(If(pipelineEmpty, CopyEpilogue - 2, CopyEpilogue - 4))
+        Else
+            AdvanceHardware(CopyEpilogue)
+        End If
+        CPSR = suspendedSwi.ReturnStatus
+        FinishHleSWI(suspendedSwi.ReturnPC)
+        suspendedSwi = Nothing
+        RefillPipeline()
     End Sub
 End Class

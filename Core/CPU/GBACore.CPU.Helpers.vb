@@ -1,8 +1,11 @@
 Partial Public Class GBACore
     ' LDM non ruota le parole; la SRAM seleziona comunque il byte all'indirizzo originale.
+    Private Shared Function BlockWordAddress(address As UInteger) As UInteger
+        Return If((address >> 25) = 7, address, address And Not 3UI)
+    End Function
+
     Private Function LoadBlockWord(address As UInteger) As UInteger
-        If (address >> 25) = 7 Then Return CpuRead32(address)
-        Return CpuRead32(address And Not 3UI)
+        Return CpuRead32(BlockWordAddress(address))
     End Function
 
     ' ARM7TDMI: su indirizzi dispari LDRH ruota il dato a 32 bit,

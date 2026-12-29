@@ -15,6 +15,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     (args.Length == 3 && (!File.Exists(args[2]) || new FileInfo(args[2]).Length != 16384)))
 {
     Console.Error.WriteLine("Usage: HeadlessTest <suite.gba> <all|video|menu index 0-10> [16 KiB BIOS]");
+    Console.Error.WriteLine("       HeadlessTest --hardware <ROM directory or zip> [16 KiB BIOS]");
     Console.Error.WriteLine("       HeadlessTest --self-test");
     return 2;
 }
@@ -22,7 +23,11 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
 int passed = 0, total = 0;
 try
 {
-    if (video) return CompareVideo();
+    if (video)
+    {
+        Console.WriteLine(args.Length == 3 ? "Firmware: local BIOS" : "Firmware: HLE (no BIOS)");
+        return CompareVideo();
+    }
     foreach (int index in all ? Enumerable.Range(0, groupCount) : new[] { selected })
     {
         // Never carry RAM or device state from one group to the next.

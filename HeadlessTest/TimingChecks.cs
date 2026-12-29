@@ -64,7 +64,8 @@ internal static class TimingChecks
         }
         CheckCartridgeBus(core);
         CheckTransfers(core);
-        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM and CPU checks passed.");
+        CheckHle(core);
+        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM, CPU and HLE BIOS checks passed.");
         return 0;
     }
 
@@ -127,6 +128,115 @@ internal static class TimingChecks
         Check(core.get_R(0) == 0x11443322, "Thumb unaligned stack-relative word");
         core.StepCycle();
         Check(core.Read32(data + 4) == code + 20 && core.get_R(1) == data + 68, "Thumb empty store list");
+    }
+
+    // Execute actual SWI opcodes, including the pipeline and the IRQ return path.
+    private static void CheckHle(GBACore core)
+    {
+        core.ClearBIOS();
+        core.ResetCore();
+        core.SkipBIOS();
+        core.IsRunning = true;
+        const uint code = 0x03000000, src = 0x03001000, dst = 0x03002000;
+        const uint flags = 0x03007FF8, ie = 0x04000200;
+        long Swi(uint id, uint a, uint b = 0, uint c = 0, bool thumb = false)
+        {
+            core.CPSR = 0x1F;
+            core.ThumbMode = thumb;
+            core.set_R(15, code);
+            core.set_R(0, a);
+            core.set_R(1, b);
+            core.set_R(2, c);
+            if (thumb) core.Write16(code, (ushort)(0xDF00 | id));
+            else core.Write32(code, 0xEF000000 | id << 16);
+            long before = core.TotalCycles;
+            core.StepCycle();
+            return core.TotalCycles - before;
+        }
+        uint R(int n) => core.get_R(n);
+
+        Swi(6, 0x80000000, uint.MaxValue);
+        Check(R(0) == 0x80000000 && R(1) == 0 && R(3) == R(0), "HLE signed division overflow");
+        Swi(7, 3, unchecked((uint)-17), thumb: true);
+        Check((int)R(0) == -5 && (int)R(1) == -2 && R(3) == 5 && core.PC == code + 2, "HLE DivArm");
+        Swi(6, 0, 0);
+        Check(R(0) == 1 && R(1) == 0 && R(3) == 1, "HLE zero quotient edge");
+        Check(Swi(8, 35) == 216 && R(0) == 5 && R(1) == 6 && R(3) == 7, "HLE integer sqrt and cycles");
+        Swi(8, uint.MaxValue);
+        Check(R(0) == 65535 && core.Read32(0) == 0xE3A02004, "HLE unsigned sqrt, protected BIOS read");
+        Swi(9, 0x4000);
+        Check(R(0) == 0x2000 && R(1) == 0xFFFFC000 && R(3) == 0x8000, "HLE fixed-point ArcTan");
+        Swi(10, 2, unchecked((uint)-3));
+        Check(R(0) == 0xD7F5 && R(3) == 0x170, "HLE ArcTan2 quadrant");
+
+        core.Write32(src, 0x98765432);
+        core.Write32(dst, 0xDEADBEEF);
+        Swi(11, src, dst, 0);
+        Swi(11, 0, dst, 2);
+        Check(core.Read32(dst) == 0xDEADBEEF, "HLE zero count and invalid BIOS source");
+        Swi(11, src + 1, dst, 2);
+        Check(core.Read32(dst) == 0x00980054, "HLE odd LDRH and STRH");
+        Swi(11, src + 1, dst + 3, 0x04000001);
+        Check(core.Read32(dst) == 0x98765432 && R(1) == dst + 7, "HLE word block alignment");
+        for (uint i = 0; i < 8; i++) core.Write32(src + i * 4, 17 + i);
+        Swi(12, src, src + 4, 1);
+        Check(core.Read32(src + 32) == 24 && R(0) == src + 32, "HLE overlapping eight-word burst");
+        Swi(12, src, dst, 0x01000009);
+        Check(core.Read32(dst + 60) == 17 && R(1) == dst + 64, "HLE rounded-up fill");
+
+        // Two literal bytes and a back-reference with length 6 and distance 2.
+        byte[] stream = { 0x10, 8, 0, 0, 0x20, 65, 66, 0x30, 1 };
+        for (int i = 0; i < stream.Length; i++) core.Write8(src + (uint)i, stream[i]);
+        foreach (uint output in new[] { dst, 0x06000200u })
+        {
+            Swi(output == dst ? 17u : 18u, src, output);
+            Check(core.Read32(output) == 0x42414241 && core.Read32(output + 4) == 0x42414241 &&
+                R(0) == src + 9 && R(1) == output + 8, "HLE LZ77 overlap and output width");
+        }
+
+        core.Write16(flags, 5);
+        Swi(4, 0, 1);
+        Check(!core.IsHalted && core.Read16(flags) == 4 && core.Read16(ie + 8) == 1,
+            "HLE IntrWait consumes only matched BIOS flags and enables IME");
+
+        // The ROM handler acknowledges IF and records the IRQ in the BIOS flag word.
+        uint[] handler = {
+            0xE2801C02, 0xE1D120B2, 0xE1C120B2, // r1 = IO+0x200; load and acknowledge IF
+            0xE5101008, 0xE1811002, 0xE5001008, // BIOS flags |= IF
+            0xE1A0F00E                         // MOV pc,lr
+        };
+        for (int i = 0; i < handler.Length; i++) core.Write32(dst + 4u * (uint)i, handler[i]);
+        core.Write32(0x03007FFC, dst);
+        core.Write16(flags, 0x12);
+        core.Write16(ie, 0x18);
+        core.Write32(0x04000100, 0x00C0F400); // TM0 first: unrelated, must not return
+        core.Write32(0x04000104, 0x00C0F000); // TM1 later: requested event
+        Swi(4, 1, 0x10, thumb: true);
+        Check(core.IsHalted && core.Read16(flags) == 2, "HLE IntrWait discards stale TM1");
+        string path = Path.Combine("TestResults", $"wait-{Guid.NewGuid():N}.state");
+        try
+        {
+            core.SaveState(path);
+            long completed = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                if (pass != 0) core.LoadState(path);
+                Check(core.IsHalted, "HLE waiting state restored");
+                for (int i = 0; i < 6000 && core.PC != code + 2; i++) core.StepCycle();
+                Check(!core.IsHalted && core.PC == code + 2 && core.ThumbMode && R(0) == 0x10 &&
+                    core.Read16(flags) == 0xA, "HLE IRQ return to Thumb after matching TM1");
+                if (pass != 0) Check(completed == core.TotalCycles, "HLE identical wake cycle on reload");
+                completed = core.TotalCycles;
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        core.Write16(flags, 3);
+        Swi(5, 0);
+        Check(core.IsHalted && core.Read16(flags) == 2 && core.Read16(ie) == 0x18,
+            "HLE VBlankIntrWait discards stale VBlank without rewriting IE");
     }
 
     private static void Check(bool valid, string description)
