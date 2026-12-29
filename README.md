@@ -5,6 +5,8 @@
 ![VB.NET on .NET 8](https://img.shields.io/badge/VB.NET-.NET%208-512BD4)
 [![Contributors welcome](https://img.shields.io/badge/contributors-welcome-7851ac)](CONTRIBUTING.md)
 
+[![VB-GBA test results, including 2020 timing checks, 1256 DMA checks and 1026 timer checks](docs/images/vb-gba-mgba-r83.png)](docs/test-results.md)
+
 **VB-GBA** is a Game Boy Advance emulator and debugger for Windows. The ARM7TDMI CPU, memory bus, graphics and audio are implemented in Visual Basic .NET. There is no external emulation core. Step through an ARM or Thumb instruction, inspect a tilemap, or see what happens to a timer while DMA owns the bus.
 
 [Download for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83) · [Build from source](#run-it) · [Reproduce the tests](docs/test-results.md) · [Contribute](CONTRIBUTING.md)
@@ -13,7 +15,7 @@
 
 VB-GBA passed **100% of the automated checks in the mGBA test suite v0-r83** with an original GBA BIOS and a fresh emulator instance per group. The five separate video comparisons also matched pixel for pixel. This is a result for a specific test ROM, **not** a claim of perfect game compatibility.
 
-[![VB-GBA test results, including 2020 timing checks, 1256 DMA checks and 1026 timer checks](docs/images/vb-gba-mgba-r83.png)](docs/test-results.md)
+
 
 [See the full scorecard, test order caveats and r76 comparison →](docs/test-results.md)
 
