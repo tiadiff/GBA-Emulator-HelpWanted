@@ -33,8 +33,8 @@ Partial Public Class GBACore
         If (op And &H0FB00000) = &H01200000 OrElse (op And &H0FB00000) = &H03200000 Then ' MSR
             Dim op2 As UInteger
             If (op And &H2000000) <> 0 Then
-                Dim c = False
-                ShiftC(op And &HFF, 3, CInt((op >> 8) And &HF) * 2, c, op2)
+                ' La rotazione nulla di un immediato MSR non è un RRX.
+                op2 = System.Numerics.BitOperations.RotateRight(op And &HFFUI, CInt((op >> 8) And 15UI) * 2)
             Else
                 op2 = R(CInt(op And &HF))
             End If
@@ -152,12 +152,15 @@ Partial Public Class GBACore
                 Case 15: res = Not op2 : isLog = True       
             End Select
 
-            If wr Then 
-                R(rd) = res
-                If rd = 15 AndAlso S Then CPSR = SPSR
+            If wr Then R(rd) = res
+            ' Con S e Rd=PC anche TST/TEQ/CMP/CMN (forme P) ripristinano
+            ' lo stato, senza eseguire un branch in assenza di write-back.
+            If S AndAlso rd = 15 Then
+                CPSR = SPSR
+                Return
             End If
 
-            If S AndAlso rd <> 15 Then
+            If S Then
                 Dim n = (res And &H80000000UI) <> 0 : Dim z = (res = 0)
                 Dim c = carryOut : Dim v = (CPSR And &H10000000UI) <> 0
 
@@ -258,9 +261,14 @@ Partial Public Class GBACore
         Dim P = (op And &H1000000) <> 0 : Dim U = (op And &H800000) <> 0 : Dim W = (op And &H200000) <> 0 : Dim L = (op And &H100000) <> 0
         Dim S = (op And &H400000) <> 0
         Dim rn = CInt((op >> 16) And &HF) : Dim lst = op And &HFFFF
-        Dim addr = R(rn) : Dim cnt = 0 : Dim t = lst
-        While t > 0 : If (t And 1) Then cnt += 1
-            t >>= 1 : End While
+        Dim addr = R(rn)
+        Dim cnt = System.Numerics.BitOperations.PopCount(CUInt(lst))
+        ' ARM7: con la lista vuota si trasferisce solo PC, ma l’indirizzo
+        ' iniziale e il write-back sono quelli di sedici registri.
+        If lst = 0 Then
+            lst = &H8000UI
+            cnt = 16
+        End If
         Dim start = addr
         If Not U Then start -= CUInt(cnt * 4)
         If U And P Then start += 4
@@ -296,12 +304,8 @@ Partial Public Class GBACore
             End If
         Next
 
-        If S AndAlso L AndAlso (lst And &H8000) <> 0 Then
-            CPSR = SPSR
-        End If
-
-        If W AndAlso L Then
-            If (lst And (1 << rn)) = 0 Then R(rn) = finalRn
-        End If
+        ' Il write-back usa ancora il banco di partenza.
+        If W AndAlso L AndAlso (lst And (1 << rn)) = 0 Then R(rn) = finalRn
+        If S AndAlso L AndAlso (lst And &H8000) <> 0 Then CPSR = SPSR
     End Sub
 End Class

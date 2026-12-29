@@ -1,24 +1,32 @@
 # VB-GBA — Game Boy Advance emulator in VB.NET
 
+[![Hardware diagnostics: 19 of 19](https://img.shields.io/badge/hardware_ROMs-19%2F19-0b8060)](docs/test-results.md#additional-hardware-roms)
 [![mGBA suite v0-r83: 6914 of 6914](https://img.shields.io/badge/mGBA_v0--r83-6914%2F6914-0b8060)](docs/test-results.md)
-[![Windows x64 release](https://img.shields.io/badge/Windows_x64-download-2369ba)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83)
+[![Windows x64 release](https://img.shields.io/badge/Windows_x64-download-2369ba)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest)
 ![VB.NET on .NET 8](https://img.shields.io/badge/VB.NET-.NET%208-512BD4)
 [![Contributors welcome](https://img.shields.io/badge/contributors-welcome-7851ac)](CONTRIBUTING.md)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[![VB-GBA test results, including 2020 timing checks, 1256 DMA checks and 1026 timer checks](docs/images/vb-gba-mgba-r83.png)](docs/test-results.md)
+[![VB-GBA: 19 hardware diagnostic ROMs passed, 6914 mGBA v0-r83 checks and 5 video comparisons. ARM and PPU DMA output on the right.](docs/images/vb-gba-hw19.png)](docs/test-results.md)
 
 **VB-GBA** is a Game Boy Advance emulator and debugger for Windows. The ARM7TDMI CPU, memory bus, graphics and audio are implemented in Visual Basic .NET. There is no external emulation core. Step through an ARM or Thumb instruction, inspect a tilemap, or see what happens to a timer while DMA owns the bus.
 
-[Download for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83) · [Build from source](#run-it) · [Reproduce the tests](docs/test-results.md) · [Contribute](CONTRIBUTING.md)
+[Download for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) · [Build from source](#run-it) · [Reproduce the tests](docs/test-results.md) · [Contribute](CONTRIBUTING.md)
 
-## 6,914 checks, 11 groups, all passed
+## 19 hardware test ROMs passed. All 6,914 mGBA checks still pass.
 
-VB-GBA passed **100% of the automated checks in the mGBA test suite v0-r83** with an original GBA BIOS and a fresh emulator instance per group. The five separate video comparisons also matched pixel for pixel. This is a result for a specific test ROM, **not** a claim of perfect game compatibility.
+A new set of diagnostics caught problems the mGBA suite did not: an unaligned Thumb load from the stack, a DMA transfer that started one cycle late, and a video capture that never finished. The fixes are in the emulator core. The Windows download now includes the test runner, too.
 
+| What we ran | Result |
+| :--- | ---: |
+| [Julian Smolka's GBA Tests](https://github.com/jsmolka/gba-tests) · self-checking ROMs | **8 / 8** |
+| [NanoBoyAdvance hardware tests](https://github.com/nba-emu/hw-test) · self-checking ROMs | **11 / 11** |
+| [mGBA test suite v0-r83](https://github.com/mgba-emu/suite) · automated checks | **6,914 / 6,914** |
+| mGBA video comparisons · zero differing pixels | **5 / 5** |
 
+We used an original GBA BIOS and a fresh instance per ROM or test group. Nine more visual or measurement ROMs have no automatic verdict and are not in the score. These are test results, **not a claim of 100% game compatibility**.
 
-[See the full scorecard, test order caveats and r76 comparison →](docs/test-results.md)
+[Reproduce the results](docs/test-results.md) · [See all 11 mGBA score rows](docs/images/vb-gba-mgba-r83.png) · [Report a reproducible issue](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues/new)
 
 ## What works
 
@@ -48,7 +56,7 @@ You do not need to know the GBA already. The [open issues](https://github.com/ti
 
 ## Run it
 
-**Windows x64:** install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0), extract the [release ZIP](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83) and launch `WinFormsApp1.exe`.
+**Windows x64:** install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0), extract the [release ZIP](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) and launch `WinFormsApp1.exe`.
 
 **From source:** use Windows and the .NET 8 SDK or Visual Studio 2022.
 
@@ -78,7 +86,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 | `Core/Graphics` | Backgrounds, sprites, windows and blending |
 | `Core/APU` | Sound channels and mixing |
 | `Core` | Main loop, interrupts, timers, loading, save states |
-| `HeadlessTest` | Automated test ROM runner and ROM-free timing checks |
+| `HeadlessTest` | mGBA and hardware ROM runner, plus ROM-free CPU, timing and memory checks |
 | `UI` | The window of the game and the debug windows |
 | `Config` | Settings, kept in `config.json` |
 

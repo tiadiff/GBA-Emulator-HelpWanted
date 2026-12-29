@@ -32,7 +32,7 @@ Partial Public Class GBACore
     End Sub
 
     ' Test ROM: esegui il codice originale della cartuccia senza la sequenza di boot.
-    ' L'eventuale BIOS reale gestisce SWI e IRQ. La SRAM rimane solo in memoria.
+    ' Il BIOS opzionale gestisce SWI e IRQ. Il backup rilevato resta in memoria.
     Public Sub LoadTestROM(path As String, Optional biosPath As String = Nothing)
         If Not File.Exists(path) Then Throw New FileNotFoundException("ROM di test non trovata.", path)
         If biosPath IsNot Nothing AndAlso (Not File.Exists(biosPath) OrElse New FileInfo(biosPath).Length <> BIOS.Length) Then
@@ -40,8 +40,10 @@ Partial Public Class GBACore
         End If
         ClearBIOS()
         LoadCartridge(path, False)
-        If biosPath IsNot Nothing Then LoadBIOS(biosPath)
-        CartBackupType = BackupMediaType.SRAM
+        If biosPath IsNot Nothing Then
+            LoadBIOS(biosPath)
+            biosLatch = BitConverter.ToUInt32(BIOS, &HE4)
+        End If
     End Sub
 
     Private Sub LoadCartridge(path As String, patchLogo As Boolean)
@@ -73,7 +75,7 @@ Partial Public Class GBACore
                 HeaderChecksumValid = (chk = ROM(&HBD))
             End If
 
-            Dim forceSave = ConfigManager.CurrentConfig.ForceSaveType
+            Dim forceSave = If(patchLogo, ConfigManager.CurrentConfig.ForceSaveType, 0)
             If forceSave = 1 Then
                 CartBackupType = BackupMediaType.SRAM
             ElseIf forceSave = 2 Then
@@ -124,9 +126,9 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub ResetCore()
-        Array.Clear(SRAM, 0, SRAM.Length)
+        Array.Fill(SRAM, CByte(&HFF))
         Array.Clear(EEPROMData, 0, EEPROMData.Length)
-        Array.Clear(FlashData, 0, FlashData.Length)
+        Array.Fill(FlashData, CByte(&HFF))
         EEPROMAddress = 0
         FlashState = 0
         FlashBank = 0
@@ -185,6 +187,7 @@ Partial Public Class GBACore
         dmaQueued = 0
         dmaActive = 0
         dmaOnBus = False
+        captureRunning = False
 
         Array.Clear(LastPCs, 0, LastPCs.Length)
         Array.Clear(LastOpcodes, 0, LastOpcodes.Length)

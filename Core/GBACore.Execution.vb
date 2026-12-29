@@ -1,6 +1,10 @@
 Partial Public Class GBACore
     Private Const LineClocks As Integer = 1232
-    Private Const HBlankStart As Integer = 1006
+    Private Const HBlankStart As Integer = 1007
+    ' I riferimenti BG vengono campionati all’inizio della linea. I passi
+    ' PB/PD sono invece acquisiti verso la fine del blanking precedente.
+    Private Const ReferenceLatch As Integer = 2
+    Private Const AffineStepLatch As Integer = 1216
     ' La transizione LCD avvia subito l'arbitraggio DMA. La richiesta di IRQ
     ' attraversa invece il registro LCD e poi IF prima di raggiungere la CPU.
     Private Const LcdIrqDelay As Integer = 2
@@ -22,6 +26,7 @@ Partial Public Class GBACore
         If Not IsRunning Then Return False
         frameReady = False
 
+        Dim wasHalted = IsHalted
         If Not IsHalted Then
             ExePC = R(15)
             
@@ -79,7 +84,10 @@ Partial Public Class GBACore
 
                 If CheckCondition(opcode >> 28) Then ExecuteARM(opcode)
             End If
-            If loadPending Then InternalCycles(1)
+            If loadPending Then
+                If dmaQueued <> 0 Then ServiceDMA()
+                InternalCycles(1)
+            End If
             If pipelineEmpty Then RefillPipeline()
         Else
             ' In HALT le periferiche restano attive, la CPU non effettua fetch.
@@ -87,7 +95,7 @@ Partial Public Class GBACore
         End If
 
         If dmaQueued <> 0 Then ServiceDMA()
-        PollInterrupts()
+        PollInterrupts(wasHalted)
         Return frameReady
     End Function
 
@@ -108,13 +116,18 @@ Partial Public Class GBACore
         lcdIrqAt = masterClock + LcdIrqDelay
     End Sub
 
-    Private Sub PollInterrupts()
+    Private Sub PollInterrupts(wasHalted As Boolean)
         Dim pending = PendingInterrupts()
         If IsHalted AndAlso pending <> 0 Then
             ' La riattivazione dipende da IE/IF anche quando IME è spento.
             ' Non eseguire istruzioni nel tempo di risveglio.
             IsHalted = False
-            AdvanceHardware(HaltWakeClocks)
+            ' Se IF è già attivo, il ciclo di entrata conta anche per il risveglio.
+            Dim resumeClocks = If(wasHalted, HaltWakeClocks, HaltWakeClocks - 1)
+            ' Un HALT avvenuto mentre il DMA deteneva il bus di refill
+            ' richiede di riacquisire il bus prima della nuova pipeline.
+            If dmaOnBus AndAlso pipelineEmpty Then resumeClocks += 1
+            AdvanceHardware(resumeClocks)
         End If
         If pending = 0 OrElse (IO(&H208) And 1) = 0 Then
             irqReady = Long.MaxValue
@@ -138,7 +151,16 @@ Partial Public Class GBACore
     ' Spezzarlo mantiene timer, video e audio sulla stessa linea temporale.
     Private Sub AdvanceHardware(clocks As Integer)
         While clocks > 0
-            Dim boundary = If(CycleCount < HBlankStart, HBlankStart, LineClocks)
+            Dim boundary As Integer
+            If CycleCount < ReferenceLatch Then
+                boundary = ReferenceLatch
+            ElseIf CycleCount < HBlankStart Then
+                boundary = HBlankStart
+            ElseIf CycleCount < AffineStepLatch Then
+                boundary = AffineStepLatch
+            Else
+                boundary = LineClocks
+            End If
             Dim elapsed = Math.Min(clocks, boundary - CycleCount)
             masterClock += elapsed
             CycleCount += elapsed
@@ -146,10 +168,23 @@ Partial Public Class GBACore
             If APU IsNot Nothing Then APU.StepAPU(elapsed)
             TickTimers(elapsed)
             If lcdIrqMask <> 0 AndAlso masterClock >= lcdIrqAt Then
-                RequestInterrupt(lcdIrqMask, lcdIrqAt)
-                lcdIrqMask = 0
+                ' VCOUNT è confrontato un clock dopo l’aggiornamento della linea.
+                Dim blankMask = lcdIrqMask And 3
+                If blankMask <> 0 Then
+                    ' Il segnale LCD precede di un clock la lettura di IF.
+                    RequestInterrupt(blankMask, lcdIrqAt - 1)
+                    lcdIrqMask = lcdIrqMask And Not 3
+                End If
+                If (lcdIrqMask And 4) <> 0 AndAlso masterClock > lcdIrqAt Then
+                    RequestInterrupt(4, lcdIrqAt)
+                    lcdIrqMask = 0
+                End If
             End If
-            If CycleCount = HBlankStart Then
+            If CycleCount = ReferenceLatch Then
+                If InternalVCount < 160 Then LatchAffineOrigins(InternalVCount)
+            ElseIf CycleCount = AffineStepLatch Then
+                If InternalVCount < 160 Then IncrementBGAffineRegisters()
+            ElseIf CycleCount = HBlankStart Then
                 IO(4) = IO(4) Or CByte(2)
                 If (IO(4) And &H10) <> 0 Then QueueLcdInterrupt(2)
                 If InternalVCount = 227 Then
@@ -158,13 +193,13 @@ Partial Public Class GBACore
                     LatchSprites(InternalVCount + 1)
                 End If
                 If InternalVCount < 160 Then
-                    IncrementBGAffineRegisters()
                     CheckPendingDMAs(2)
                 End If
             ElseIf CycleCount = LineClocks Then
                 CycleCount = 0
                 InternalVCount = (InternalVCount + 1) Mod 228
                 IO(6) = CByte(InternalVCount)
+                TickVideoCapture()
                 IO(4) = IO(4) And CByte(&H38)
                 If InternalVCount >= 160 AndAlso InternalVCount < 227 Then IO(4) = IO(4) Or CByte(1)
                 If InternalVCount = IO(5) Then
@@ -203,17 +238,23 @@ Partial Public Class GBACore
         R(1) = &HEA
         
         ' Inizializza i 3 Stack Pointers previsti dal sistema ai loro indirizzi fissi (come da doc)
-        Dim oldCPSR = CPSR
         CPSR = &HD2 ' IRQ mode
         R(13) = &H3007FA0 ' SP_irq
         CPSR = &HD3 ' SVC mode
         R(13) = &H3007FE0 ' SP_svc
-        CPSR = &HDF ' System Mode (usa User stack)
+        CPSR = &H1F ' System Mode, IRQ abilitati come dopo il boot
         R(13) = &H3007F00 ' SP_usr
 
         R(15) = &H8000000
         Array.Clear(IO, 0, IO.Length)
         IO(0) = &H80
+        ' RegisterRamReset prepara le matrici identità per BG2 e BG3.
+        IO(&H21) = 1
+        IO(&H27) = 1
+        IO(&H31) = 1
+        IO(&H37) = 1
+        ExePC = R(15)
+        biosLatch = &HE129F000UI ' Ultima parola in prefetch all’uscita del BIOS GBA
         IO(&H300) = 1 ' POSTFLG initialized to 01h by BIOS
         
         ' Inietta l'handler IRQ del BIOS per gestire correttamente il salvataggio dei registri

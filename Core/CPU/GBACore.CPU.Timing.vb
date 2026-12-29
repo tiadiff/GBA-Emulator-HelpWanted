@@ -14,13 +14,65 @@ Partial Public Class GBACore
         Return 1 + (2 << bank)
     End Function
 
+    ' Conflitti sulla metà BG della VRAM. Un accesso a 32 bit occupa due
+    ' slot a 16 bit. Il banco OBJ è indipendente da questi fetch di sfondo.
+    ' Sequenze: https://nba-emu.github.io/hw-docs/ppu/background.html
+    Private Function VideoClocks(address As UInteger, word As Boolean) As Integer
+        Dim beats = If(word, 2, 1)
+        If InternalVCount >= 160 OrElse CycleCount >= 1006 Then Return beats
+        Dim display = ReadIO16(0)
+        ' Il fetch usa l’abilitazione latched sulla linea e quella corrente;
+        ' il ritardo di visualizzazione del compositore è un vincolo distinto.
+        Dim active = display And bgHistory(1) And &HF00US
+        If active = 0 OrElse (display And &H80) <> 0 Then Return beats
+        Dim mode = display And 7
+        Dim offset = CInt(address And &H1FFFFUI)
+        If offset >= If(mode >= 3, &H14000, &H10000) Then Return beats
+
+        Dim elapsed = 0
+        For beat = 1 To beats
+            While BackgroundFetch(CycleCount + elapsed, mode, active)
+                elapsed += 1
+            End While
+            elapsed += 1
+        Next
+        Return elapsed
+    End Function
+
+    Private Function BackgroundFetch(dot As Integer, mode As Integer, active As Integer) As Boolean
+        If dot > 1005 Then Return False
+        Dim phase = (dot - 31) And 3
+        Select Case mode
+            Case 3 To 5
+                Return (active And &H400) <> 0 AndAlso dot >= 31 AndAlso phase = 3
+            Case 2
+                Return dot >= 31 AndAlso (active And If(phase < 2, &H800, &H400)) <> 0
+            Case 1
+                If phase >= 2 Then Return dot >= 31 AndAlso (active And &H400) <> 0
+            Case 0
+                ' Quattro sfondi di testo, uno per ogni fase.
+            Case Else
+                Return False
+        End Select
+        If (active And (1 << (8 + phase))) = 0 Then Return False
+        Dim slot = dot - 31 - phase + 4 * (IO(&H10 + phase * 4) And 7)
+        If slot < 0 Then Return False
+        Select Case slot And 31
+            Case 0, 4, 20 : Return True
+            Case 12, 28 : Return (IO(8 + phase * 2) And &H80) <> 0
+            Case Else : Return False
+        End Select
+    End Function
+
     Private Function BusClocks(address As UInteger, word As Boolean, sequential As Boolean) As Integer
         Select Case address >> 24
             Case 2 ' EWRAM: bus a 16 bit, MEMCNT 24..27
                 Dim half = 16 - CInt((MemCtrl >> 24) And 15UI)
                 Return If(word, 2 * half, half)
-            Case 5, 6 ' Palette e VRAM
+            Case 5 ' Palette
                 Return If(word, 2, 1)
+            Case 6 ' VRAM
+                Return VideoClocks(address, word)
             Case 8 To 13 ' Game Pak: il secondo halfword è sempre sequenziale
                 Dim bank = CInt(address >> 25) - 4
                 Dim second = RomSequentialClocks(bank)
@@ -81,6 +133,9 @@ Partial Public Class GBACore
 
     ' La terza lettura della pipeline coincide con l'esecuzione dell'istruzione.
     Private Sub RefillPipeline()
+        ' Il DMA può fermare la CPU quando la pipeline è ancora vuota.
+        If dmaQueued <> 0 Then ServiceDMA()
+        If IsHalted Then Return
         Dim word = Not ThumbMode
         Dim target = R(15) And If(word, Not 3UI, Not 1UI)
         BreakFetchSequence()
@@ -119,6 +174,9 @@ Partial Public Class GBACore
             FreeGamePakBus(clocks)
         End If
         AdvanceHardware(clocks)
+        ' Una lettura su spazio non decodificato non riserva la fase dati.
+        ' Se il DMA acquisisce il bus in quel clock, ne vediamo il latch.
+        If dmaQueued <> 0 AndAlso load AndAlso address >= &H10000000UI Then ServiceDMA()
     End Sub
 
     Private Function CpuRead8(address As UInteger) As Byte

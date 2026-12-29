@@ -25,6 +25,16 @@ Partial Public Class GBACore
         Return CUShort(PrefetchBus() >> CInt((address And 2UI) * 8UI))
     End Function
 
+    ' In modo bitmap l’area 18000h..1BFFFh non raggiunge il banco OBJ:
+    ' lo spazio 10000h..13FFFh è riservato alla pagina video BG.
+    Private Function VideoAddress(address As UInteger) As Integer
+        Dim offset = CInt(address And &H1FFFFUI)
+        If offset < &H18000 Then Return offset
+        Dim mode = IO(0) And 7
+        If offset < &H1C000 AndAlso mode >= 3 AndAlso mode <= 5 Then Return -1
+        Return offset - &H8000
+    End Function
+
     Private Function InternalRead32(address As UInteger) As UInteger
         Dim align = CInt(address And 3)
         Dim baseAddr = address And Not 3UI
@@ -41,7 +51,9 @@ Partial Public Class GBACore
             Case &H3 : Dim a = CInt(baseAddr And &H7FFF) : val = CUInt(IRAM(a)) Or (CUInt(IRAM(a + 1)) << 8) Or (CUInt(IRAM(a + 2)) << 16) Or (CUInt(IRAM(a + 3)) << 24)
             Case &H4 : val = CUInt(InternalRead16(baseAddr)) Or (CUInt(InternalRead16(baseAddr + 2)) << 16)
             Case &H5 : Dim a = CInt(baseAddr And &H3FF) : val = CUInt(PaletteRAM(a)) Or (CUInt(PaletteRAM(a + 1)) << 8) Or (CUInt(PaletteRAM(a + 2)) << 16) Or (CUInt(PaletteRAM(a + 3)) << 24)
-            Case &H6 : Dim a = CInt(baseAddr And &H1FFFF) : If a >= 98304 Then a -= 32768
+            Case &H6
+                Dim a = VideoAddress(baseAddr)
+                If a < 0 Then Return 0
                 val = CUInt(VRAM(a)) Or (CUInt(VRAM(a + 1)) << 8) Or (CUInt(VRAM(a + 2)) << 16) Or (CUInt(VRAM(a + 3)) << 24)
             Case &H7 : Dim a = CInt(baseAddr And &H3FF) : val = CUInt(OAM(a)) Or (CUInt(OAM(a + 1)) << 8) Or (CUInt(OAM(a + 2)) << 16) Or (CUInt(OAM(a + 3)) << 24)
             Case &H8, &H9, &HA, &HB, &HC
@@ -52,12 +64,7 @@ Partial Public Class GBACore
                 Dim a = CInt(baseAddr And &H1FFFFFF)
                 If a < ROM.Length - 3 Then val = CUInt(ROM(a)) Or (CUInt(ROM(a + 1)) << 8) Or (CUInt(ROM(a + 2)) << 16) Or (CUInt(ROM(a + 3)) << 24)
             Case &HE, &HF
-                If CartBackupType = BackupMediaType.SRAM Then
-                    Dim b = SRAM(CInt(address And &H7FFF))
-                    val = CUInt(b) Or (CUInt(b) << 8) Or (CUInt(b) << 16) Or (CUInt(b) << 24)
-                Else
-                    val = OpenBus
-                End If
+                val = CUInt(InternalRead8(address)) * &H1010101UI
             Case Else
                 val = PrefetchBus()
         End Select
@@ -73,11 +80,8 @@ Partial Public Class GBACore
     End Function
 
     Private Function InternalRead16(address As UInteger) As UShort
-        ' La SRAM ha bus a 8 bit e seleziona il byte prima dell'allineamento CPU.
-        If (address >> 25) = 7 AndAlso CartBackupType = BackupMediaType.SRAM Then
-            Dim b = SRAM(CInt(address And &H7FFF))
-            Return CUShort(b Or (CUShort(b) << 8))
-        End If
+        ' Flash e SRAM presentano un solo byte su tutte le corsie del bus.
+        If (address >> 25) = 7 Then Return CUShort(InternalRead8(address) * &H101UI)
         address = address And Not 1UI
         Select Case address >> 24
             Case &H0
@@ -105,7 +109,7 @@ Partial Public Class GBACore
                         Dim stat = rawVal And &HFF38US ' Tieni i bit RW
                         If InternalVCount >= 160 AndAlso InternalVCount < 227 Then stat = stat Or 1US
                         If CycleCount >= HBlankStart Then stat = stat Or 2US
-                        If InternalVCount = (rawVal >> 8) Then stat = stat Or 4US
+                        If CycleCount > 0 AndAlso InternalVCount = (rawVal >> 8) Then stat = stat Or 4US
                         Return stat
                     Case &H6 : Return CUShort(InternalVCount And &HFF) ' VCOUNT
                     Case &H8, &HA : Return rawVal And &HDFFFUS ' BG0CNT, BG1CNT
@@ -180,7 +184,9 @@ Partial Public Class GBACore
                 End Select
 
             Case &H5 : Dim a = CInt(address And &H3FF) : Return CUShort(PaletteRAM(a) Or (CUShort(PaletteRAM(a + 1)) << 8))
-            Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
+            Case &H6
+                Dim a = VideoAddress(address)
+                If a < 0 Then Return 0
                 Return CUShort(VRAM(a) Or (CUShort(VRAM(a + 1)) << 8))
             Case &H7 : Dim a = CInt(address And &H3FF) : Return CUShort(OAM(a) Or (CUShort(OAM(a + 1)) << 8))
             Case &H8, &H9, &HA, &HB, &HC
@@ -217,7 +223,9 @@ Partial Public Class GBACore
             Case &H4
                 Return CByte(InternalRead16(address) >> CInt((address And 1UI) * 8UI))
             Case &H5 : Return PaletteRAM(CInt(address And &H3FF))
-            Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
+            Case &H6
+                Dim a = VideoAddress(address)
+                If a < 0 Then Return 0
                 Return VRAM(a)
             Case &H7 : Return OAM(CInt(address And &H3FF))
             Case &H8, &H9, &HA, &HB, &HC
@@ -237,6 +245,7 @@ Partial Public Class GBACore
                     End If
                     Return FlashData(a + (FlashBank * &H10000))
                 End If
+                Return &HFF
         End Select
         Return CByte((PrefetchBus() >> ((address And 3) * 8)) And &HFF)
     End Function

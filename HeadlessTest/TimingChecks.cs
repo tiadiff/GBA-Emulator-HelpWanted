@@ -62,8 +62,71 @@ internal static class TimingChecks
         {
             File.Delete(path);
         }
-        Console.WriteLine("Timing, DMA, timer cascade and save-state checks passed.");
+        CheckCartridgeBus(core);
+        CheckTransfers(core);
+        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM and CPU checks passed.");
         return 0;
+    }
+
+    private static void CheckCartridgeBus(GBACore core)
+    {
+        core.ResetCore();
+        core.SkipBIOS();
+        const uint save = 0x0E000000;
+        Check(core.Read32(save) == uint.MaxValue, "unconnected backup bus");
+        core.CartBackupType = GBACore.BackupMediaType.SRAM;
+        Check(core.Read8(save) == 0xFF, "empty SRAM");
+        core.Write32(save + 3, 0x12345678);
+        Check(core.Read16(save + 3) == 0x1212, "SRAM byte lane");
+        core.CartBackupType = GBACore.BackupMediaType.FLASH1M;
+        Check(core.Read32(save) == uint.MaxValue, "erased flash");
+        core.Write8(save + 0x5555, 0xAA);
+        core.Write8(save + 0x2AAA, 0x55);
+        core.Write8(save + 0x5555, 0xA0);
+        core.Write16(save + 1, 0x3010);
+        Check(core.Read32(save + 1) == 0x30303030 && core.Read8(save) == 0xFF,
+              "flash program accepts command-like data on the selected lane");
+
+        const uint video = 0x06000000;
+        core.Write32(video + 0x18000, 0xABCDEF12);
+        Check(core.Read32(video + 0x10000) == 0xABCDEF12, "text-mode OBJ mirror");
+        core.Write16(0x04000000, 3);
+        core.Write32(video + 0x18000, 0x12345678);
+        Check(core.Read32(video + 0x10000) == 0xABCDEF12 && core.Read32(video + 0x18000) == 0,
+              "bitmap VRAM mirror hole");
+        core.Write16(video + 0x1C000, 0xBEEF);
+        Check(core.Read16(video + 0x14000) == 0xBEEF, "bitmap OBJ mirror");
+        core.Write16(0x04000300, 0);
+        Check(!core.IsHalted && core.Read8(0x04000300) == 1, "protected POSTFLG and HALTCNT");
+    }
+
+    private static void CheckTransfers(GBACore core)
+    {
+        core.ResetCore();
+        core.SkipBIOS();
+        core.IsRunning = true;
+        const uint code = 0x03000000;
+        const uint data = 0x03000200;
+        core.Write32(code, 0xE321F011); // MSR CPSR_c, #FIQ (no rotation)
+        core.Write32(code + 4, 0xE361F01F); // MSR SPSR_c, #SYS
+        core.Write32(code + 8, 0xE15FF000); // CMP with Rd=PC restores SPSR, no branch
+        core.set_R(15, code);
+        core.StepCycle();
+        Check((core.CPSR & 31) == 17, "MSR immediate rotation zero");
+        core.StepCycle();
+        core.StepCycle();
+        Check((core.CPSR & 31) == 31 && core.PC == code + 12, "PSR restore without pipeline flush");
+        core.Write16(code + 12, 0x9800); // LDR r0, [sp]
+        core.Write16(code + 14, 0xC100); // STMIA r1!, {} (ARM7 empty list)
+        core.Write32(data, 0x44332211);
+        core.set_R(13, data + 1);
+        core.set_R(1, data + 4);
+        core.ThumbMode = true;
+        core.set_R(15, code + 12);
+        core.StepCycle();
+        Check(core.get_R(0) == 0x11443322, "Thumb unaligned stack-relative word");
+        core.StepCycle();
+        Check(core.Read32(data + 4) == code + 20 && core.get_R(1) == data + 68, "Thumb empty store list");
     }
 
     private static void Check(bool valid, string description)

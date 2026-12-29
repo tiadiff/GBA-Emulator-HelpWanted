@@ -1,6 +1,6 @@
 Partial Public Class GBACore
     Private Sub InternalWrite32(address As UInteger, value As UInteger)
-        If (address >> 25) = 7 AndAlso CartBackupType = BackupMediaType.SRAM Then
+        If (address >> 25) = 7 Then
             InternalWrite8(address, CByte(value >> CInt((address And 3UI) * 8UI)))
             Return
         End If
@@ -22,7 +22,9 @@ Partial Public Class GBACore
                 Write16(address, CUShort(value And &HFFFFUI))
                 Write16(address + 2UI, CUShort(value >> 16))
             Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1 : PaletteRAM(a + 2) = b2 : PaletteRAM(a + 3) = b3
-            Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
+            Case &H6
+                Dim a = VideoAddress(address)
+                If a < 0 Then Return
                 VRAM(a) = b0 : VRAM(a + 1) = b1 : VRAM(a + 2) = b2 : VRAM(a + 3) = b3
             Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1 : OAM(a + 2) = b2 : OAM(a + 3) = b3
         End Select
@@ -34,7 +36,7 @@ Partial Public Class GBACore
     End Sub
 
     Private Sub InternalWrite16(address As UInteger, value As UShort)
-        If (address >> 25) = 7 AndAlso CartBackupType = BackupMediaType.SRAM Then
+        If (address >> 25) = 7 Then
             InternalWrite8(address, CByte(value >> CInt((address And 1UI) * 8UI)))
             Return
         End If
@@ -60,9 +62,11 @@ Partial Public Class GBACore
                     Return
                 End If
                 If off = &H300 Then
-                    IO(&H300) = b0
-                    If b1 = &H80 OrElse b1 = &H0 Then IsHalted = True
-                    IO(&H301) = b1
+                    ' POSTFLG è impostabile una sola volta; HALTCNT è riservato al BIOS.
+                    If ExePC < &H4000 Then
+                        IO(&H300) = IO(&H300) Or (b0 And 1)
+                        IsHalted = True
+                    End If
                     Return
                 End If
                 If off = &H202 Then
@@ -164,22 +168,15 @@ Partial Public Class GBACore
                     Dim oldVal = CUShort(IO(off) Or (CUShort(IO(off + 1)) << 8))
                     IO(off) = b0 : IO(off + 1) = b1
                     CheckDMA(off, value, oldVal)
-                    If off >= &H28 AndAlso off <= &H2E Then
-                        Dim x32_2 = CUInt(IO(&H28)) Or (CUInt(IO(&H29)) << 8) Or (CUInt(IO(&H2A)) << 16) Or (CUInt(IO(&H2B)) << 24)
-                        BG2InternalX = CInt(If((x32_2 And &H8000000UI) <> 0, x32_2 Or &HF0000000UI, x32_2 And &HFFFFFFFUI))
-                        Dim y32_2 = CUInt(IO(&H2C)) Or (CUInt(IO(&H2D)) << 8) Or (CUInt(IO(&H2E)) << 16) Or (CUInt(IO(&H2F)) << 24)
-                        BG2InternalY = CInt(If((y32_2 And &H8000000UI) <> 0, y32_2 Or &HF0000000UI, y32_2 And &HFFFFFFFUI))
-                    ElseIf off >= &H38 AndAlso off <= &H3E Then
-                        Dim x32_3 = CUInt(IO(&H38)) Or (CUInt(IO(&H39)) << 8) Or (CUInt(IO(&H3A)) << 16) Or (CUInt(IO(&H3B)) << 24)
-                        BG3InternalX = CInt(If((x32_3 And &H8000000UI) <> 0, x32_3 Or &HF0000000UI, x32_3 And &HFFFFFFFUI))
-                        Dim y32_3 = CUInt(IO(&H3C)) Or (CUInt(IO(&H3D)) << 8) Or (CUInt(IO(&H3E)) << 16) Or (CUInt(IO(&H3F)) << 24)
-                        BG3InternalY = CInt(If((y32_3 And &H8000000UI) <> 0, y32_3 Or &HF0000000UI, y32_3 And &HFFFFFFFUI))
-                    End If
+                    If off >= &H28 AndAlso off < &H40 Then UpdateAffineOrigin(off)
+                    If off = 2 AndAlso ((oldVal Xor value) And 1) <> 0 Then UpdateGreenSwap()
                 End If
             Case &H2 : Dim a = CInt(address And &H3FFFF) : WRAM(a) = b0 : WRAM(a + 1) = b1
             Case &H3 : Dim a = CInt(address And &H7FFF) : IRAM(a) = b0 : IRAM(a + 1) = b1
             Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1
-            Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
+            Case &H6
+                Dim a = VideoAddress(address)
+                If a < 0 Then Return
                 VRAM(a) = b0 : VRAM(a + 1) = b1
             Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1
         End Select
@@ -214,19 +211,34 @@ Partial Public Class GBACore
                     InternalWrite16(address, CUShort(combined))
                     Return
                 End If
-                If off = &H301 AndAlso (value = &H80 OrElse value = &H0) Then IsHalted = True
+                If off = &H202 OrElse off = &H203 Then
+                    ' IF: scrivere uno riconosce il singolo interrupt anche con STRB.
+                    IO(off) = IO(off) And Not value
+                    Return
+                End If
+                If off = &H300 OrElse off = &H301 Then
+                    If ExePC >= &H4000 Then Return
+                    If off = &H300 Then
+                        IO(off) = IO(off) Or (value And 1)
+                    Else
+                        IsHalted = True
+                    End If
+                    Return
+                End If
 
                 If off >= &H90 AndAlso off <= &H9F Then
                     If APU IsNot Nothing Then APU.Wave.WriteRAM(off - &H90, value)
                 End If
 
-                If off < IO.Length Then IO(off) = value
+                IO(off) = value
+                If off >= &H28 AndAlso off < &H40 Then UpdateAffineOrigin(off)
+                If off = 2 Then UpdateGreenSwap()
             Case &H5
                 Dim a = CInt(address And &H3FF) And Not 1
                 PaletteRAM(a) = value : PaletteRAM(a + 1) = value
             Case &H6
-                Dim a = CInt(address And &H1FFFF)
-                If a >= 98304 Then a -= 32768
+                Dim a = VideoAddress(address)
+                If a < 0 Then Return
 
                 Dim bgMode = IO(0) And 7
                 Dim objVramBase = If(bgMode >= 3, &H14000, &H10000)
@@ -241,7 +253,12 @@ Partial Public Class GBACore
                     SRAM(a And &H7FFF) = value
                     BatteryModified = True
                 ElseIf CartBackupType = BackupMediaType.FLASH OrElse CartBackupType = BackupMediaType.FLASH512 OrElse CartBackupType = BackupMediaType.FLASH1M Then
-                    If a = &H5555 AndAlso value = &HAA Then
+                    ' Il ciclo successivo a PROGRAM è sempre un dato, anche se vale 30h o AAh.
+                    If FlashState = 7 Then
+                        FlashData(a + (FlashBank * &H10000)) = value
+                        FlashState = 0
+                        BatteryModified = True
+                    ElseIf a = &H5555 AndAlso value = &HAA Then
                         If FlashState = 0 OrElse FlashState = 3 Then FlashState = 1
                         If FlashState = 4 Then FlashState = 5
                     ElseIf a = &H2AAA AndAlso value = &H55 Then
@@ -273,10 +290,6 @@ Partial Public Class GBACore
                     ElseIf a = 0 AndAlso FlashState = 8 Then
                         FlashBank = value And 1
                         FlashState = 0
-                    ElseIf FlashState = 7 Then
-                        FlashData(a + (FlashBank * &H10000)) = value
-                        FlashState = 0
-                        BatteryModified = True
                     Else
                         FlashState = 0
                     End If

@@ -6,8 +6,8 @@ Partial Public Class GBACore
     Private WinMaskCache(38399) As Byte
     Private ObjWinPixelsCache(38399) As Boolean
     Private SpriteVisibleMask(127, 159) As Boolean
-    Private ObjPixelsRendered(159) As Integer
-    Private ObjRenderedIndex(38399) As Byte
+    Private ReadOnly objPaletteOffset(38399) As UShort
+    Private ReadOnly objAttributes(38399) As Byte
 
     Private Function ReadIO16(offset As UInteger) As UShort
         Dim addr = CInt(offset And &H3FF)
@@ -20,21 +20,13 @@ Partial Public Class GBACore
     End Function
 
     Public Sub RenderFrame()
-        Array.Clear(ObjPixelsRendered, 0, 160)
-        For i = 0 To 38399 : ObjRenderedIndex(i) = 255 : Next
+        Array.Clear(objPaletteOffset)
+        Array.Clear(objAttributes)
 
         ' Disegna il colore di sfondo (Backdrop) - Colore 0 della Palette
         For y As Integer = 0 To 159
             Array.Fill(FramePixels, GBAtoARGB(LineColor(y, 0)), y * 240, 240)
         Next
-
-        Dim dispCnt = ReadIO16(&H0)
-        
-        If (dispCnt And &H80) <> 0 Then
-            ' Forced Blank (Bit 7): Display white lines (or backdrop)
-            For i = 0 To 38399 : FramePixels(i) = &HFFFFFFFFUI : Next
-            Return
-        End If
 
         If ConfigManager.CurrentConfig.EnforceSpriteLimit Then
             Array.Clear(SpriteVisibleMask)
@@ -44,6 +36,10 @@ Partial Public Class GBACore
         End If
 
         BuildWindowMask()
+        For band = 0 To oamBands - 1
+            RasterizeSprites(oamSnapshots(band), oamStart(band), oamStart(band + 1))
+        Next
+        ApplyObjMosaic()
 
         For prio = 3 To 0 Step -1
             RenderTileBG(0, prio)
@@ -56,25 +52,24 @@ Partial Public Class GBACore
 
             RenderBitmapMode(prio)
             
-            For band = 0 To oamBands - 1
-                RenderSprites(prio, oamSnapshots(band), oamStart(band), oamStart(band + 1))
-            Next
+            CompositeSprites(prio)
         Next
 
-        ' Green Swap (Undocumented)
-        Dim greenSwap = ReadIO16(&H02) And 1
-        If greenSwap <> 0 Then
-            For i = 0 To 38399
-                Dim c = FramePixels(i)
-                If (i Mod 2) = 0 AndAlso i + 1 < 38400 Then
-                    Dim cNext = FramePixels(i + 1)
-                    Dim g1 = c And &HFF00
-                    Dim g2 = cNext And &HFF00
-                    FramePixels(i) = (c And &HFFFF00FFUI) Or g2
-                    FramePixels(i + 1) = (cNext And &HFFFF00FFUI) Or g1
-                End If
+        ' Uscita LCD dopo il compositing: blank e scambio del verde non
+        ' dipendono dal valore dei registri a fine frame.
+        For y = 0 To 159
+            If (DISPCNT_Line(y) And &H80) <> 0 Then
+                Array.Fill(FramePixels, -1, y * 240, 240)
+                Continue For
+            End If
+            For pair = y * 120 To y * 120 + 119
+                If Not swapGreen(pair) Then Continue For
+                Dim i = pair * 2
+                Dim delta = (FramePixels(i) Xor FramePixels(i + 1)) And &HFF00
+                FramePixels(i) = FramePixels(i) Xor delta
+                FramePixels(i + 1) = FramePixels(i + 1) Xor delta
             Next
-        End If
+        Next
     End Sub
 
     Private Function GBAtoARGB(c As UShort) As Integer

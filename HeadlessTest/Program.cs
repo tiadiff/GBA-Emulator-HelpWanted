@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using WinFormsApp1;
 
 if (args is ["--self-test"]) return TimingChecks.Run();
+if (args is ["--hardware", ..]) return HardwareChecks.Run(args);
 
 // Eleven scored menu entries in mGBA suite v0-r76 and v0-r83.
 const int groupCount = 11;

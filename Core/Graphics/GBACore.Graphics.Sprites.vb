@@ -54,7 +54,7 @@ Partial Public Class GBACore
         Next
     End Sub
 
-    Private Sub RenderSprites(targetPrio As Integer, spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
+    Private Sub RasterizeSprites(spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
         Dim sprSizes(,,) As Integer = {
             {{8, 8}, {16, 16}, {32, 32}, {64, 64}},
             {{16, 8}, {32, 8}, {32, 16}, {64, 32}},
@@ -76,7 +76,6 @@ Partial Public Class GBACore
             If objMode = 2 Then Continue For ' OBJ Window (da gestire in futuro come maschera ritaglio)
 
             Dim sprPrio = (a2 >> 10) And 3
-            If sprPrio <> targetPrio Then Continue For ' Disegna solo nella priorità corrente
 
             Dim y = a0 And &HFF
             Dim x = a1 And &H1FF : If x >= 256 Then x -= 512
@@ -88,6 +87,7 @@ Partial Public Class GBACore
             Dim hFlip = Not isAffine AndAlso (a1 And &H1000) <> 0
             Dim vFlip = Not isAffine AndAlso (a1 And &H2000) <> 0
             Dim objMosaic = (a0 And &H1000) <> 0
+            Dim attributes = CByte(sprPrio Or If(objMosaic, 4, 0))
 
             Dim shape = (a0 >> 14) And 3
             Dim size = (a1 >> 14) And 3
@@ -124,10 +124,9 @@ Partial Public Class GBACore
                 Dim currentTile = tile
                 If is8bpp AndAlso Not is1DMapping Then currentTile = currentTile And Not 1
 
-                Dim objMosH = 1 : Dim objMosV = 1
+                Dim objMosV = 1
                 If objMosaic Then
                     Dim mosReg = MOSAIC_Line(yD)
-                    objMosH = ((mosReg >> 8) And &HF) + 1
                     objMosV = ((mosReg >> 12) And &HF) + 1
                 End If
 
@@ -139,15 +138,9 @@ Partial Public Class GBACore
                     Dim xD = x + px
                     If xD < 0 Or xD >= 240 Then Continue For
                     
-                    If (WinMaskCache(yD * 240 + xD) And &H10) = 0 Then Continue For ' OBJ Enable is bit 4
-
-                    Dim m_xD = If(objMosaic, xD - (xD Mod objMosH), xD)
-                    Dim m_px = m_xD - x
-                    If m_px < 0 OrElse m_px >= drawW Then Continue For
-
                     Dim srcX As Integer, srcY As Integer
                     If isAffine Then
-                        Dim rx = m_px - (drawW \ 2)
+                        Dim rx = px - (drawW \ 2)
                         Dim ry = m_py - (drawH \ 2)
                         
                         srcX = (pa * rx + pb * ry) >> 8
@@ -158,7 +151,7 @@ Partial Public Class GBACore
                         
                         If srcX < 0 OrElse srcX >= w OrElse srcY < 0 OrElse srcY >= h Then Continue For
                     Else
-                        srcX = If(hFlip, w - 1 - m_px, m_px)
+                        srcX = If(hFlip, w - 1 - px, px)
                         srcY = If(vFlip, h - 1 - m_py, m_py)
                     End If
 
@@ -184,16 +177,49 @@ Partial Public Class GBACore
                         c = If((tx Mod 2) = 0, b And &HF, (b >> 4) And &HF)
                     End If
 
-                    If c <> 0 Then ' Il Colore 0 è trasparente negli Sprite
-                        Dim pixelIdx = yD * 240 + xD
-                        If i > ObjRenderedIndex(pixelIdx) Then Continue For
-                        ObjRenderedIndex(pixelIdx) = CByte(i)
-
-                        Dim pAddr As Integer = If(is8bpp, 512 + (c * 2), 512 + (pal * 32) + (c * 2))
-                        Dim col = LineColor(yD, pAddr)
-                        FramePixels(pixelIdx) = GBAtoARGB(col)
+                    ' OAM è percorsa a ritroso: il pixel opaco di indice più
+                    ' basso prevale. Anche un texel trasparente può avviare un mosaico.
+                    Dim pixelIdx = yD * 240 + xD
+                    If c <> 0 Then
+                        objPaletteOffset(pixelIdx) = CUShort(512 + If(is8bpp, c, pal * 16 + c) * 2)
+                        objAttributes(pixelIdx) = attributes
+                    ElseIf objPaletteOffset(pixelIdx) = 0 Then
+                        objAttributes(pixelIdx) = attributes
                     End If
                 Next
+            Next
+        Next
+    End Sub
+
+    ' Il mosaico orizzontale è applicato all’uscita OBJ, non ai singoli
+    ' tile: due sprite adiacenti possono condividere lo stesso campione.
+    Private Sub ApplyObjMosaic()
+        For y = 0 To 159
+            Dim width = ((MOSAIC_Line(y) >> 8) And 15) + 1
+            If width = 1 Then Continue For
+            Dim sample = -1
+            For x = 0 To 239
+                Dim pos = y * 240 + x
+                Dim attrs = objAttributes(pos)
+                If (attrs And 4) = 0 Then
+                    sample = -1
+                ElseIf sample < 0 OrElse (x Mod width) = 0 OrElse (attrs And 3) < (objAttributes(sample) And 3) Then
+                    sample = pos
+                Else
+                    objPaletteOffset(pos) = objPaletteOffset(sample)
+                    objAttributes(pos) = objAttributes(sample)
+                End If
+            Next
+        Next
+    End Sub
+
+    Private Sub CompositeSprites(priority As Integer)
+        For y = 0 To 159
+            If (DISPCNT_Line(y) And &H1000) = 0 Then Continue For
+            For pos = y * 240 To y * 240 + 239
+                Dim color = objPaletteOffset(pos)
+                If color = 0 OrElse (objAttributes(pos) And 3) <> priority Then Continue For
+                If (WinMaskCache(pos) And &H10) <> 0 Then FramePixels(pos) = GBAtoARGB(LineColor(y, color))
             Next
         Next
     End Sub

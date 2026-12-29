@@ -72,10 +72,12 @@ Partial Public Class GBACore
         writer.Write(BG2InternalY)
         writer.Write(BG3InternalX)
         writer.Write(BG3InternalY)
+        writer.Write(captureRunning)
     End Sub
 
     Private Sub ReadClockState(reader As BinaryReader)
         dmaActive = 0
+        captureRunning = False
         If reader.BaseStream.Position = reader.BaseStream.Length OrElse reader.ReadUInt32() <> ClockStateV1 Then
             ' Non ereditare eventi dalla partita precedente dopo un ripristino legacy.
             masterClock = CLng(InternalVCount) * LineClocks + CycleCount
@@ -115,6 +117,7 @@ Partial Public Class GBACore
         BG2InternalY = reader.ReadInt32()
         BG3InternalX = reader.ReadInt32()
         BG3InternalY = reader.ReadInt32()
+        If reader.BaseStream.Position < reader.BaseStream.Length Then captureRunning = reader.ReadBoolean()
     End Sub
 
     Public Sub SaveState(path As String)

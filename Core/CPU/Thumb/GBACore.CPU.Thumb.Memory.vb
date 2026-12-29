@@ -38,19 +38,35 @@ Partial Public Class GBACore
         If (op And &HF000) = &H9000 Then ' LDR/STR SP-rel
             Dim isL = (op And &H800) <> 0 : Dim rd = (op >> 8) And 7 : Dim off = CUInt(op And &HFF) * 4
             Dim addr = R(13) + off
-            If isL Then R(rd) = CpuRead32(addr And Not 3UI) Else CpuWrite32(addr, R(rd))
+            If isL Then R(rd) = CpuRead32(addr) Else CpuWrite32(addr, R(rd))
             Return True
         End If
         If (op And &HF000) = &HC000 Then ' LDMIA/STMIA
             Dim isL = (op And &H800) <> 0 : Dim rn = (op >> 8) And 7 : Dim lst = op And &HFF
             Dim addr = R(rn)
-            For i = 0 To 7
-                If (lst And (1 << i)) <> 0 Then
-                    If isL Then R(i) = LoadBlockWord(addr) Else CpuWrite32(addr, R(i))
-                    addr += 4
+            If lst = 0 Then
+                ' Lista vuota: PC sul bus, incremento di 16 parole.
+                If isL Then
+                    R(15) = LoadBlockWord(addr) And Not 1UI
+                Else
+                    CpuWrite32(addr, ExePC + 6UI)
                 End If
+                R(rn) = addr + 64UI
+                Return True
+            End If
+            Dim finalBase = addr + 4UI * CUInt(System.Numerics.BitOperations.PopCount(CUInt(lst)))
+            For i = 0 To 7
+                If (lst And (1 << i)) = 0 Then Continue For
+                If isL Then
+                    R(i) = LoadBlockWord(addr)
+                Else
+                    ' STM scrive la base originale solo se trasferita per prima.
+                    Dim lateBase = (i = rn AndAlso (lst And ((1 << i) - 1)) <> 0)
+                    CpuWrite32(addr, If(lateBase, finalBase, R(i)))
+                End If
+                addr += 4UI
             Next
-            If Not (isL AndAlso (lst And (1 << rn)) <> 0) Then R(rn) = addr
+            If Not (isL AndAlso (lst And (1 << rn)) <> 0) Then R(rn) = finalBase
             Return True
         End If
         If (op And &HFF00) = &HB000 Then ' Add SP

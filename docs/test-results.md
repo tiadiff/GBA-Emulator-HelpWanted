@@ -1,4 +1,8 @@
-# VB-GBA accuracy report: mGBA suite v0-r83
+# VB-GBA accuracy report
+
+[Hardware diagnostics: 19/19 ROMs](#additional-hardware-roms) · [mGBA: 6,914/6,914 checks](#mgba-suite-v0-r83) · [Video comparisons](#independent-video-checks) · [Known limits](#revisions-and-test-order-matter)
+
+## mGBA suite v0-r83
 
 **6,914 / 6,914 automated checks passed** on Windows x64, .NET 8 target, Release configuration. Each group started from a new emulator instance. This report applies to the specific upstream ROM below, not to every test suite revision or game. VB-GBA uses its own VB.NET core; mGBA supplies the diagnostic ROM.
 
@@ -60,9 +64,43 @@ The suite does not include video in its numeric score. `video` hides the navigat
 
 ## Revisions and test order matter
 
+The following observations are from the earlier [r83 milestone](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83). Only the fresh-instance protocol is used for the current mGBA score.
+
 - **v0-r76:** 6,806 / 6,807 checks with the same independent-group protocol. The only mismatch is H-blank `Flip 1`: VB-GBA reads `0x85` while r76 expects `0x84`. This was also [reported on physical hardware](https://github.com/mgba-emu/suite/issues/19). The [upstream change](https://github.com/mgba-emu/suite/commit/91f019f697bf6784e8897734d5be750afe4f8623) corrects the expectation. r83 also adds 107 automated checks.
 - **Running r83 in menu order without restarting** produced 1,244 / 1,256 for DMA and 9 / 10 for Misc. Memory leaves nonzero VRAM that DMA0 can read through its truncated source address. Running a timer group first also changed the DMA Prefetch break position. These results are not counted as passes. See the upstream reports on [state left in memory](https://github.com/mgba-emu/suite/issues/17) and [DMA test dependencies](https://github.com/mgba-emu/suite/issues/18).
 - Booting *GTA Advance* and *Mario Kart: Super Circuit* for 360 emulated frames each was a smoke test only. It does not establish gameplay, audio or save compatibility.
+
+## Additional hardware ROMs
+
+The updated core also passes **19 of 19 self-checking ROMs** in two independent sets. The unit here is a ROM, **not** an assertion in the mGBA suite. This does not change its denominator. Use the [Windows package with the test runner](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-hw19) or build this revision from source. The earlier `vb-gba-r83` package predates the hardware runner.
+
+| Diagnostic set | Reproduction target | Result |
+| :-- | :-- | --: |
+| [Julian Smolka / gba-tests](https://github.com/jsmolka/gba-tests/tree/a7113b67e63f83a9b321696ddd7042ccfad6c881) | ARM, Thumb, BIOS, memory, no chip, SRAM, Flash 64 KiB and 128 KiB | 8/8 |
+| [NanoBoyAdvance / hw-test](https://github.com/nba-emu/hw-test/tree/3932a0e54dbb5d94b84798d2d5e462e080b95599) | Bus boundaries, four DMA ROMs, HALTCNT, IRQ delay, VRAM mirror, PPU status and two timer ROMs | 11/11 |
+
+Put the original test trees at `jsmolka/gba-tests/` and `nba-emu/hw-test/` inside one directory or ZIP file. Use the revisions linked above and retain the original path layout and licenses. Set `$tests` to that directory or archive and `$bios` to your own 16 KiB BIOS. Do not put your BIOS in the archive.
+
+For example, with the extracted Windows release, open PowerShell in the directory containing `HeadlessTest.exe` and substitute your own paths:
+
+```powershell
+$tests = 'C:\GBA\diagnostics'
+$bios = 'C:\GBA\gba_bios.bin'
+.\HeadlessTest.exe --self-test
+.\HeadlessTest.exe --hardware $tests $bios
+```
+
+The first command needs no external files. For the second, `$tests` should contain paths such as `jsmolka/gba-tests/arm/arm.gba` and `nba-emu/hw-test/dma/latch/latch.gba` without an extra enclosing directory. A ZIP with the same layout also works. For the mGBA steps above, the packaged equivalent is `.\HeadlessTest.exe $rom all $bios` followed by `.\HeadlessTest.exe $rom video $bios`.
+
+From a source checkout, the equivalent hardware command is:
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --hardware $tests $bios
+```
+
+The runner cold-starts each test with no battery file, using the same direct boot as `--test-rom`. The Smolka checks compare the rendered black-and-white “All tests passed” screen; an empty frame fails. The NBA checks require the expected number of PASS lines with no FAIL in the BG0 text map. Each of the four choices of the PPU status menu is entered from a fresh boot. Together the eleven NBA ROMs reported 68/68 checks. As a negative control, substituting a visual demo for the ARM ROM in a temporary copy produced 18/19 and a non-zero exit status.
+
+Nine additional ROMs were inspected separately: three Smolka display demos, five NBA graphics references and two sample paths in one NBA RAM timing utility. These do not give an automated score and are not included. The timing utility uses SRAM for measurements despite having no save tag; the sample run selected SRAM explicitly. No commercial games, BIOS or test ROM images are bundled with this repository. The [scorecard](images/vb-gba-hw19.png) shows cropped output from Smolka’s ARM test and the NBA PPU status / DMA test, not a combined ROM screen.
 
 ## Implementation references
 
