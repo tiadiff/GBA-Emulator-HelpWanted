@@ -1,10 +1,10 @@
 # VB-GBA accuracy report
 
-[Hardware diagnostics: 19/19 ROMs](#additional-hardware-roms) · [mGBA: 6,914/6,914 checks](#mgba-suite-v0-r83) · [Video comparisons](#independent-video-checks) · [Known limits](#revisions-and-test-order-matter)
+[Hardware diagnostics: 19/19 ROMs](#additional-hardware-roms) · [mGBA: 6,914/6,914 checks](#mgba-suite-v0-r83) · [Video comparisons](#independent-video-checks) · [Homebrew sessions](#homebrew-sessions) · [Known limits](#revisions-and-test-order-matter)
 
 ## BIOS modes
 
-The packaged binaries from this revision were tested twice. **HLE** means the emulator implements BIOS services itself; the alternative is to provide your own original 16 KiB BIOS. Both paths start at the cartridge entry point, not the boot animation.
+The diagnostic suites below were run with two firmware configurations. **HLE** means the emulator implements BIOS services itself; the alternative is to provide your own original 16 KiB BIOS. Both paths start at the cartridge entry point, not the boot animation.
 
 | Firmware mode | mGBA v0-r83 | Self-checking hardware ROMs | Video pairs with zero differing pixels |
 | :--- | ---: | ---: | ---: |
@@ -133,6 +133,41 @@ dotnet run --project HeadlessTest -c Release --no-build -- --av $av $bios
 - [Pinobatch](https://github.com/pinobatch/240p-test-mini/tree/v0.23/gba) (GPL): compare all 38,400 pixels of the 160p linearity pattern against the expected 12:4 grid blend, sample both directions of the 32-step gray ramp, and check for a nonblank three-tone sharpness pattern.
 
 The silent runner reads stereo 16-bit PCM at 44,100 Hz. Tone checks use the frequency implied by the integer divider, require RMS of at least 80 and at least 48% of signal power at the expected frequency. Muted channels must have RMS no higher than 2. These checks do not certify analog output quality, every timing edge or full game compatibility. `--self-test` also covers bank switching, FIFO writes, RLE, BitUnPack, priority ties, wrapped windows, brightness and semi-transparent OBJ pixels without a ROM.
+
+## Homebrew sessions
+
+**Four scripted games, 38,300 frames of play, four successful cold restarts.** These are regression tests in HLE mode, separate from mGBA and the hardware ROMs. They check that a game can use its own save after a new boot and that a VB-GBA slot can resume the same execution. They are not measurements against a physical GBA.
+
+| Author and build | Local cartridge name | Main run | Slot at frame | After restarting with only the battery file |
+| :--- | :--- | ---: | ---: | :--- |
+| griches · Double Maze v1.2.0 | `Double.Maze.gba` | 16,700 | 191 | Level selection shows all 40 completions |
+| sudorandom · Bento Block v0.2.3 | `bento-block.gba` | 7,200 | 124 | Continue restores the board at 739 points |
+| alexander-lazarov · Paws Off! 0.0.1 | `paws-off.gba` | 7,200 | 395 | Title screen shows a best score of 20 |
+| abhuva · Dustline 48e0fa7 | `dustline.gba` | 7,200 | 930 | Continue loads the manually saved position |
+
+Use the original releases from the authors. Dustline is a prototype with a moving release tag. Check the build against the [input traces and SHA-256 fingerprints](../HeadlessTest/SessionTraces.json); the runner rejects a different cartridge before testing. Place the four files together in one directory. From the repository root:
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --sessions C:\GBA\homebrew
+```
+
+The runner starts every cartridge from its entry point, renders every frame, and captures stereo PCM without opening a sound device. Input consists only of key presses. In Double Maze, 675 D-pad presses solve the 40 boards without the level-skip button. The tests use a unique directory under `TestResults` and remove it afterwards. They never look for saves beside the games.
+
+1. **Play and save.** Compare the final screen and the complete raw battery file with reference fingerprints recorded in VB-GBA. These particular titles use 32 KiB SRAM. The reported uncapped frame times include emulation, rendering and draining PCM, not the first 60 frames, hash comparisons, disk I/O, Windows display or speaker latency. The performance numbers are informational.
+2. **Cold restart.** Load the battery file into a new core, check every byte, run the restart controls, then compare the displayed frame with a previously inspected capture. Screens are hashed as 240 by 160 little-endian 32-bit pixels. Matching a saved buffer alone is not sufficient.
+3. **Slot replay.** Restore an earlier slot into another new core and repeat the next 300 frames of input. For each frame, compare the clock, program counter, pixels and PCM against the uninterrupted run. Also compare the serialized state at the end of each replay. The four traces require nonzero PCM. All 1,200 comparisons matched for both video and PCM, and all four replay end states were byte-identical.
+
+For the before/after check we also ran short traces of the same titles with the same checkpoints. The previous core (`45888f1`) matched every video frame but **none** of the 1,200 PCM buffers after reloading. The new core matched all 1,200 buffers. A separate short replay with a local BIOS also matched all 1,200 for both video and PCM. Only the HLE batch uses the full-length gameplay and restart references.
+
+For a separate game, use `--session` with a total frame count and a checkpoint. The optional input string is a comma-separated list of `frame:buttons[:hold]`, with frames starting at 1 and holds defaulting to 3 frames. Masks: A 1, B 2, Select 4, Start 8, Right 16, Left 32, Up 64, Down 128, R 256, L 512. Overlapping holds combine. Use `-` for no input, then optionally append the path to your 16 KiB BIOS.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --session C:\GBA\mygame.gba 600 150 '75:8,180:1,215:16:40'
+```
+
+This example presses Start and A and holds Right for 40 frames. Custom sessions check determinism for up to 300 frames after the checkpoint. They have no reference gameplay or restart image. A battery check is reported as **not exercised** when the game did not write a save. A deterministic result alone does not prove a game is playable.
+
+`--self-test` compares batched HALT against single-clock stepping at timer, sound DMA and LCD boundaries. It also tests interrupted writes, raw save sizes and padding, invalid slots, ROM and firmware mismatch, and a mid-frame restore with changing palette, active sound channels and both DirectSound FIFOs. Raw file tests do not certify EEPROM command emulation.
 
 ## Implementation references
 

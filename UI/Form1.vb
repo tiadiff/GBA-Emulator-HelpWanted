@@ -3,7 +3,16 @@ Imports System.Runtime.InteropServices
 Public Class Form1
     Private Emulator As New GBACore()
     Private EmulationThread As Threading.Thread
-    Private EmulationRunning As Boolean
+    Private running As Boolean
+    Private batteryFlushRequested As Integer
+    Private Property EmulationRunning As Boolean
+        Get
+            Return Threading.Volatile.Read(running)
+        End Get
+        Set(value As Boolean)
+            Threading.Volatile.Write(running, value)
+        End Set
+    End Property
     Private DisplayBitmap As Bitmap
     Private CurrentRomPath As String = ""
     Private WasRunningBeforeDeactivate As Boolean = False
@@ -160,16 +169,7 @@ Public Class Form1
         For i As Integer = 1 To 9
             Dim slotNum As Integer = i
             Dim item As New ToolStripMenuItem("Slot " & i)
-            AddHandler item.Click, Sub(s, e)
-                                       If Emulator IsNot Nothing AndAlso CurrentRomPath <> "" Then
-                                           Dim statePath = System.IO.Path.ChangeExtension(CurrentRomPath, ".st" & slotNum)
-                                           PauseEmulation()
-                                           Emulator.SaveState(statePath)
-                                           UpdateLoadStatesMenu()
-                                           ResumeEmulation()
-                                           MessageBox.Show("Stato salvato nello Slot " & slotNum)
-                                       End If
-                                   End Sub
+            AddHandler item.Click, Sub(s, e) UseSlot(slotNum, save:=True)
             SaveStateToolStripMenuItem.DropDownItems.Add(item)
         Next
     End Sub
@@ -185,11 +185,7 @@ Public Class Form1
             If System.IO.File.Exists(statePath) Then
                 hasStates = True
                 Dim item As New ToolStripMenuItem("Load Slot " & slotNum)
-                AddHandler item.Click, Sub(s, e)
-                                           PauseEmulation()
-                                           Emulator.LoadState(statePath)
-                                           ResumeEmulation()
-                                       End Sub
+                AddHandler item.Click, Sub(s, e) UseSlot(slotNum, save:=False)
                 LoadStateToolStripMenuItem.DropDownItems.Add(item)
             End If
         Next
@@ -198,6 +194,43 @@ Public Class Form1
             emptyItem.Enabled = False
             LoadStateToolStripMenuItem.DropDownItems.Add(emptyItem)
         End If
+    End Sub
+
+    Private Sub PauseForFileAccess()
+        PauseEmulation()
+        If EmulationThread IsNot Nothing AndAlso EmulationThread.IsAlive Then
+            Throw New InvalidOperationException("Emulatore ancora occupato. Riprova fra poco.")
+        End If
+    End Sub
+
+    Private Sub FlushBattery()
+        If CurrentRomPath <> "" AndAlso Emulator.BatteryModified Then
+            Emulator.SaveBattery(IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
+        End If
+    End Sub
+
+    Private Sub UseSlot(number As Integer, save As Boolean)
+        If CurrentRomPath = "" Then Return
+        Dim wasRunning = EmulationRunning
+        Try
+            PauseForFileAccess()
+            Dim path = IO.Path.ChangeExtension(CurrentRomPath, ".st" & number)
+            If save Then
+                Emulator.SaveState(path)
+                UpdateLoadStatesMenu()
+                StatusLabelStatus.Text = $"Slot {number} salvato"
+            Else
+                FlushBattery()
+                Emulator.LoadState(path)
+                Emulator.RenderFrame()
+                DisplayFrame()
+                StatusLabelStatus.Text = $"Slot {number} caricato"
+            End If
+        Catch ex As Exception
+            MessageBox.Show($"Slot {number}: {ex.Message}", "VB-GBA", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        Finally
+            If wasRunning Then ResumeEmulation()
+        End Try
     End Sub
 
     Public Sub PauseEmulation()
@@ -218,6 +251,7 @@ Public Class Form1
 
     Public Sub ResumeEmulation()
         If Emulator.IsRunning AndAlso Not EmulationRunning Then
+            If EmulationThread IsNot Nothing AndAlso EmulationThread.IsAlive Then Return
             StartEmulationThread()
         End If
     End Sub
@@ -246,24 +280,49 @@ Public Class Form1
     Private Sub LoadROMToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles LoadROMToolStripMenuItem.Click
         Dim ofd As New OpenFileDialog()
         ofd.Filter = "GBA ROMs|*.gba"
-        If ofd.ShowDialog() = DialogResult.OK Then
+        If ofd.ShowDialog() = DialogResult.OK Then OpenCartridge(ofd.FileName)
+    End Sub
+
+    ' Menu, trascinamento, recenti e reset usano lo stesso cambio di cartuccia.
+    Private Sub OpenCartridge(path As String, Optional remember As Boolean = True)
+        Dim wasRunning = EmulationRunning
+        Try
+            PauseForFileAccess()
+            FlushBattery()
+            Emulator.LoadROM(path)
+            CurrentRomPath = ""
+            UpdateLoadStatesMenu()
             Try
-                If CurrentRomPath <> "" Then Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-                CurrentRomPath = ofd.FileName
-                Emulator.LoadROM(ofd.FileName)
-                Emulator.LoadBattery(System.IO.Path.ChangeExtension(ofd.FileName, ".sav"))
-                UpdateLoadStatesMenu()
-                AddRecentROM(ofd.FileName)
-                ResumeEmulation()
-            Catch ex As Exception
-                MessageBox.Show("Errore nel caricamento della ROM: " & ex.Message)
+                Emulator.LoadBattery(IO.Path.ChangeExtension(path, ".sav"))
+            Catch
+                ' Non permettere all'autosalvataggio di sovrascrivere un file illeggibile.
+                Emulator.IsRunning = False
+                Throw
             End Try
-        End If
+            CurrentRomPath = path
+            UpdateLoadStatesMenu()
+            StatusLabelStatus.Text = If(Emulator.UseBIOS, "BIOS", "HLE")
+            ResumeEmulation()
+            If remember Then AddRecentROM(path)
+        Catch ex As Exception
+            MessageBox.Show("Apertura ROM: " & ex.Message, "VB-GBA", MessageBoxButtons.OK, MessageBoxIcon.Error)
+            If wasRunning Then ResumeEmulation()
+        End Try
     End Sub
 
     Private Sub ExitToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles ExitToolStripMenuItem.Click
-        EmulationRunning = False
         Application.Exit()
+    End Sub
+
+    Private Sub DisplayFrame()
+        Dim rect As New Rectangle(0, 0, 240, 160)
+        Dim data = DisplayBitmap.LockBits(rect, Imaging.ImageLockMode.WriteOnly, DisplayBitmap.PixelFormat)
+        Try
+            Marshal.Copy(Emulator.FramePixels, 0, data.Scan0, Emulator.FramePixels.Length)
+        Finally
+            DisplayBitmap.UnlockBits(data)
+        End Try
+        ScreenBox.Invalidate()
     End Sub
 
     Private Sub EmulationLoop()
@@ -324,7 +383,7 @@ Public Class Form1
 
                 cpuTime.Restart()
                 While Not frameReady
-                    frameReady = Emulator.StepCycle()
+                    frameReady = Emulator.StepCycle(batchHalt:=True)
                     cycles += 1
                     If cycles > MAX_FAILSAFE Then
                         ' Failsafe: non siamo riusciti a completare un frame in tempo.
@@ -336,6 +395,7 @@ Public Class Form1
                 totalCpuMs += cpuTime.ElapsedMilliseconds
 
                 If frameReady Then
+                    If Threading.Interlocked.Exchange(batteryFlushRequested, 0) <> 0 Then Autosave()
                     Dim skipFrame As Boolean = False
                     If isFF Then
                         Dim mult = ConfigManager.CurrentConfig.FastForwardMultiplier
@@ -355,11 +415,7 @@ Public Class Form1
                         totalGpuMs += gpuTime.ElapsedMilliseconds
 
                         Me.BeginInvoke(Sub()
-                                           Dim rect As New Rectangle(0, 0, 240, 160)
-                                           Dim data As Imaging.BitmapData = DisplayBitmap.LockBits(rect, Imaging.ImageLockMode.WriteOnly, DisplayBitmap.PixelFormat)
-                                           System.Runtime.InteropServices.Marshal.Copy(Emulator.FramePixels, 0, data.Scan0, Emulator.FramePixels.Length)
-                                           DisplayBitmap.UnlockBits(data)
-                                           ScreenBox.Invalidate()
+                                           DisplayFrame()
                                            StatusLabelFPS.Text = $"FPS: {lastFps}"
                                            StatusLabelCPU.Text = $"CPU: {lastCpuMs}ms"
                                            StatusLabelGPU.Text = $"GPU: {lastGpuMs}ms"
@@ -488,13 +544,7 @@ Public Class Form1
     End Sub
 
     Private Sub ResetToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles ResetToolStripMenuItem.Click
-        If CurrentRomPath <> "" Then
-            PauseEmulation()
-            Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-            Emulator.LoadROM(CurrentRomPath)
-            Emulator.LoadBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-            ResumeEmulation()
-        End If
+        If CurrentRomPath <> "" Then OpenCartridge(CurrentRomPath, remember:=False)
     End Sub
 
     Private Sub ControlsToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles ControlsToolStripMenuItem.Click
@@ -558,17 +608,7 @@ Public Class Form1
         If files.Length > 0 Then
             Dim ext As String = System.IO.Path.GetExtension(files(0)).ToLower()
             If ext = ".gba" Then
-                Try
-                    If CurrentRomPath <> "" Then Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-                    CurrentRomPath = files(0)
-                    Emulator.LoadROM(files(0))
-                    Emulator.LoadBattery(System.IO.Path.ChangeExtension(files(0), ".sav"))
-                    UpdateLoadStatesMenu()
-                    AddRecentROM(files(0))
-                    ResumeEmulation()
-                Catch ex As Exception
-                    MessageBox.Show("Errore nel caricamento della ROM: " & ex.Message)
-                End Try
+                OpenCartridge(files(0))
             ElseIf ext = ".bin" OrElse ext = ".bios" Then
                 Emulator.LoadBIOS(files(0))
                 StatusLabelStatus.Text = "BIOS Caricato"
@@ -634,40 +674,55 @@ Public Class Form1
                 Dim romPath As String = rom ' Copia locale per la lambda
                 Dim item As New ToolStripMenuItem(System.IO.Path.GetFileName(romPath))
                 item.ToolTipText = romPath
-                AddHandler item.Click, Sub(s, e)
-                                           Try
-                                               PauseEmulation()
-                                               If CurrentRomPath <> "" Then Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-                                               CurrentRomPath = romPath
-                                               Emulator.LoadROM(romPath)
-                                               Emulator.LoadBattery(System.IO.Path.ChangeExtension(romPath, ".sav"))
-                                               UpdateLoadStatesMenu()
-                                               AddRecentROM(romPath)
-                                               ResumeEmulation()
-                                           Catch ex As Exception
-                                               MessageBox.Show("Errore nel caricamento della ROM: " & ex.Message)
-                                           End Try
-                                       End Sub
+                AddHandler item.Click, Sub(s, e) OpenCartridge(romPath)
                 RecentROMsToolStripMenuItem.DropDownItems.Add(item)
             Next
         End If
     End Sub
 
     Private Sub SaveTimer_Tick(sender As Object, e As EventArgs) Handles SaveTimer.Tick
-        If Emulator IsNot Nothing AndAlso Emulator.BatteryModified AndAlso CurrentRomPath <> "" Then
-            Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-            Emulator.BatteryModified = False
+        If CurrentRomPath = "" Then Return
+        ' La SRAM è aggiornata dal thread della CPU. Copiarla solo tra due frame
+        ' o quando il thread si è effettivamente fermato.
+        If EmulationRunning Then
+            Threading.Interlocked.Exchange(batteryFlushRequested, 1)
+        ElseIf EmulationThread Is Nothing OrElse Not EmulationThread.IsAlive Then
+            Autosave()
         End If
     End Sub
 
+    Private Sub Autosave()
+        If Not Emulator.BatteryModified OrElse CurrentRomPath = "" Then Return
+        Dim message As String
+        Try
+            FlushBattery()
+            message = "Progressi salvati"
+        Catch ex As Exception
+            ' BatteryModified resta attivo: il prossimo intervallo riproverà la scrittura.
+            message = "Salvataggio non riuscito: " & ex.Message
+        End Try
+        Dim path = CurrentRomPath
+        BeginInvoke(Sub()
+                        If CurrentRomPath = path Then StatusLabelStatus.Text = message
+                    End Sub)
+    End Sub
+
     Private Sub Form1_FormClosing(sender As Object, e As FormClosingEventArgs) Handles Me.FormClosing
-        EmulationRunning = False
-        If Emulator IsNot Nothing AndAlso Emulator.APU IsNot Nothing Then
-            Emulator.APU.StopAudio()
-        End If
-        If Emulator IsNot Nothing AndAlso CurrentRomPath <> "" Then
-            Emulator.SaveBattery(System.IO.Path.ChangeExtension(CurrentRomPath, ".sav"))
-        End If
+        Dim wasRunning = EmulationRunning
+        Try
+            PauseForFileAccess()
+            FlushBattery()
+        Catch ex As Exception
+            Dim question = ex.Message & vbCrLf & "Uscire senza salvare gli ultimi progressi?"
+            If MessageBox.Show(question, "VB-GBA", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                               MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+                e.Cancel = True
+                If wasRunning Then ResumeEmulation()
+                Return
+            End If
+        End Try
+        SaveTimer.Stop()
+        If Emulator.APU IsNot Nothing Then Emulator.APU.StopAudio()
     End Sub
 
     Private Sub OptionsToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles OptionsToolStripMenuItem.Click

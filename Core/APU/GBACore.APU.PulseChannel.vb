@@ -1,6 +1,6 @@
 Partial Public Class GBACore
     Partial Public Class GBA_APU
-        Public Class PulseChannel
+        Partial Public Class PulseChannel
             Public IsPulse1 As Boolean
             Private FreqTimer As Integer = 0
             Private FreqReg As Integer = 0
@@ -36,6 +36,11 @@ Partial Public Class GBACore
                 Enable = False
                 DutyPos = 0
                 FreqTimer = 0
+                FreqReg = 0
+                EnvVol = 0
+                EnvTimer = 0
+                SweepTimer = 0
+                SweepShadowFreq = 0
                 SweepEnable = False
                 LengthCounter = 0
             End Sub

@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WinFormsApp1.vbproj" />
+    <EmbeddedResource Include="SessionTraces.json" LogicalName="SessionTraces.json" />
   </ItemGroup>
 
   <PropertyGroup>

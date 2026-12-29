@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using WinFormsApp1;
 
 if (args is ["--self-test"]) return TimingChecks.Run();
+if (args is ["--session" or "--sessions", ..]) return SessionChecks.Run(args);
 if (args is ["--hardware" or "--av", ..]) return HardwareChecks.Run(args);
 
 // Eleven scored menu entries in mGBA suite v0-r76 and v0-r83.
@@ -16,6 +17,8 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
 {
     Console.Error.WriteLine("Usage: HeadlessTest <suite.gba> <all|video|menu index 0-10> [16 KiB BIOS]");
     Console.Error.WriteLine("       HeadlessTest <--hardware|--av> <ROM directory or zip> [16 KiB BIOS]");
+    Console.Error.WriteLine("       " + SessionChecks.Usage);
+    Console.Error.WriteLine("       HeadlessTest --sessions <homebrew ROM directory>");
     Console.Error.WriteLine("       HeadlessTest --self-test");
     return 2;
 }
@@ -131,7 +134,7 @@ static void Advance(GBACore core, int frames, int buttons = 0)
     core.KeyState = (ushort)(0x3FF ^ buttons);
     for (int i = 0; i < frames; i++)
     {
-        for (int step = 0; !core.StepCycle(); step++)
+        for (int step = 0; !core.StepCycle(batchHalt: true); step++)
         {
             if (!core.IsRunning || step > 300000)
                 throw new InvalidOperationException($"CPU stalled: PC={core.PC:X8}");

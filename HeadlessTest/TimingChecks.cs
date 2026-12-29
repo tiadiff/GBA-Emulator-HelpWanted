@@ -66,7 +66,9 @@ internal static class TimingChecks
         CheckTransfers(core);
         CheckHle(core);
         CheckAudioVideo(core);
-        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM, CPU, HLE BIOS, audio and video checks passed.");
+        CheckHalt(core);
+        CheckPersistence(core);
+        Console.WriteLine("Timing, HALT, DMA, timer cascade, save state, backup, VRAM, CPU, HLE BIOS, audio and video checks passed.");
         return 0;
     }
 
@@ -339,6 +341,190 @@ internal static class TimingChecks
         core.Write16(0x04000050, 0x0100);
         Render();
         Check(Pixel(16,16) == 0x7B7B00 && Pixel(24,16) == 0xFF0000, "semi-transparent OBJ priority");
+    }
+
+    // Compare with debugger stepping, including the single-clock timer load,
+    // timer cascade, DirectSound requests, HBlank and VCOUNT interrupt delay.
+    private static void CheckHalt(GBACore core)
+    {
+        for (int test = 0; test < 6; test++)
+        {
+            (long cycles, ushort irq, ushort timer, int fifo, uint source) UntilWake(bool batch)
+            {
+                core.ResetCore();
+                core.SkipBIOS();
+                core.IsRunning = true;
+                core.IsHalted = true;
+                core.Write16(0x04000200, (ushort)(test < 4 ? 0x10 : test == 4 ? 2 : 4));
+                if (test < 4)
+                {
+                    core.Write32(0x040000BC, 0x03000000);
+                    core.Write32(0x040000C0, 0x040000A0);
+                    core.Write32(0x040000C4, 0xB6400004);
+                    core.Write32(0x04000100, 0x0080FFFBu | (uint)test << 16);
+                    core.Write32(0x04000104, 0x00C4FFFD);
+                }
+                else core.Write16(0x04000004, (ushort)(test == 4 ? 0x10 : 0x320));
+                while (core.IsHalted && core.TotalCycles < 20000) core.StepCycle(batchHalt: batch);
+                Check(!core.IsHalted, $"wake from HALT {test}");
+                return (core.TotalCycles, core.Read16(0x04000202), core.TM_Counter[0],
+                    core.APU.FIFOA.Count, core.DMASrc[1]);
+            }
+            var reference = UntilWake(false);
+            Check(reference == UntilWake(true), $"batched HALT event boundaries {test}");
+            if (test < 4) Check(reference.source > 0x03000000, "sound DMA during HALT");
+        }
+    }
+
+    private static void CheckPersistence(GBACore core)
+    {
+        string scratch = Path.Combine("TestResults", $"saves-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(scratch);
+        string slot = Path.Combine(scratch, "game.st1");
+        string bad = Path.Combine(scratch, "invalid.st1");
+        string sav = Path.Combine(scratch, "game.sav");
+        string cart = Path.Combine(scratch, "fixture.gba");
+        try
+        {
+            // Exercise the raw file formats independently of any game protocol.
+            foreach (var (media, size) in new[] {
+                (GBACore.BackupMediaType.SRAM, 65536),
+                (GBACore.BackupMediaType.FLASH, 65536),
+                (GBACore.BackupMediaType.FLASH512, 65536),
+                (GBACore.BackupMediaType.FLASH512, 131072),
+                (GBACore.BackupMediaType.FLASH1M, 131072),
+                (GBACore.BackupMediaType.EEPROM, 512),
+                (GBACore.BackupMediaType.EEPROM, 8192) })
+            {
+                core.ResetCore();
+                core.CartBackupType = media;
+                byte[] image = new byte[size];
+                image[0] = 0xAA;
+                image[^1] = 0x55;
+                File.WriteAllBytes(sav, image);
+                core.LoadBattery(sav);
+                var data = media switch
+                {
+                    GBACore.BackupMediaType.SRAM => core.SRAM,
+                    GBACore.BackupMediaType.EEPROM => core.EEPROMData,
+                    _ => core.FlashData
+                };
+                data[140] = image[140] = 0x49;
+                core.SaveBattery(sav);
+                Check(File.ReadAllBytes(sav).SequenceEqual(image), $"raw {media} {size} preserves length and padding");
+            }
+            File.Delete(sav);
+
+            var rom = new byte[512];
+            "SRAM_V113"u8.CopyTo(rom.AsSpan(256));
+            File.WriteAllBytes(cart, rom);
+            core.LoadTestROM(cart);
+            core.Write8(0x0E000040, 0xC3);
+            core.SaveBattery(sav);
+            Check(!core.BatteryModified && new FileInfo(sav).Length == 32768, "SRAM save");
+            core.Write8(0x0E000040, 0x70);
+            // This Windows file handle denies rename and replacement. The old
+            // file must survive, the writer must report failure and retry later.
+            using (var locked = File.Open(sav, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try
+                {
+                    core.SaveBattery(sav);
+                    Check(false, "save to locked destination must fail");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                Check(core.BatteryModified && File.ReadAllBytes(sav)[0x40] == 0xC3 &&
+                    !Directory.EnumerateFiles(scratch, "*.tmp").Any(), "failed write keeps progress and old file");
+            }
+            core.SaveBattery(sav);
+            core.SRAM[0x40] = 0;
+            core.LoadBattery(sav);
+            Check(core.SRAM[0x40] == 0x70 && !core.BatteryModified, "SRAM retry and load");
+            File.WriteAllBytes(bad, new byte[42]);
+            try
+            {
+                core.LoadBattery(bad);
+                Check(false, "short battery image must not be accepted");
+            }
+            catch (InvalidDataException) { }
+            Check(core.SRAM[0x40] == 0x70, "invalid battery does not change SRAM");
+
+            core.IsHalted = true;
+            core.Write16(0x04000000, 0);
+            core.Write16(0x05000000, 0x001F);
+            core.Write16(0x04000084, 0x80);
+            core.Write16(0x04000080, 0xFF77);
+            core.Write16(0x04000082, 0x330E);
+            core.Write16(0x04000062, 0xF280);
+            core.Write16(0x04000064, 0x8700);
+            core.Write16(0x04000070, 0x40);
+            core.Write32(0x04000090, 0xF02135C9);
+            core.Write16(0x04000070, 0xA0);
+            core.Write32(0x04000090, 0x158098FF);
+            core.Write16(0x04000072, 0x2000);
+            core.Write16(0x04000074, 0x87E0);
+            core.Write16(0x04000078, 0xB200);
+            core.Write16(0x0400007C, 0x8014);
+            while (core.TotalCycles < 1232 * 50) core.StepCycle();
+            core.Write16(0x05000000, 0x03E0);
+            core.Write32(0x040000A0, 0xC0708022);
+            core.Write32(0x040000A4, 0x7379FFAF);
+            core.Write32(0x04000100, 0x0080FC00);
+            core.SaveState(slot);
+            var audio = core.APU.WaveProvider;
+            byte[] FinishFrame()
+            {
+                HardwareChecks.Advance(core, 1);
+                core.RenderFrame();
+                byte[] bytes = new byte[audio.BufferedBytes];
+                audio.Read(bytes, 0, bytes.Length);
+                return bytes;
+            }
+            var pcm = FinishFrame();
+            int[] pixels = (int[])core.FramePixels.Clone();
+            Check(pcm.Any(b => b != 0) && pixels[15 * 240] != pixels[110 * 240], "nontrivial mid-frame reference");
+            core.APU.Reset();
+            audio.AddSamples(pcm, 0, pcm.Length);
+            core.Write16(0x05000000, 0x7C00);
+            core.LoadState(slot);
+            Check(audio.BufferedBytes == 0 && core.APU.FIFOA.Count == 4 && core.APU.FIFOB.Count == 4,
+                "reload clears stale host audio but keeps both device FIFOs");
+            Check(FinishFrame().SequenceEqual(pcm) && pixels.SequenceEqual(core.FramePixels),
+                "reload reproduces a partially drawn frame and pending PCM block");
+
+            void Reject(string path)
+            {
+                core.Write8(0x0E000040, 0xAC);
+                long clocks = core.TotalCycles;
+                try
+                {
+                    core.LoadState(path);
+                    Check(false, "invalid slot must not be accepted");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException) { }
+                Check(core.TotalCycles == clocks && core.SRAM[0x40] == 0xAC && core.BatteryModified,
+                    "rejected slot leaves live game intact");
+            }
+            byte[] saved = File.ReadAllBytes(slot);
+            File.WriteAllBytes(bad, saved[..^1]);
+            Reject(bad);
+            saved[500] ^= 1;
+            File.WriteAllBytes(bad, saved);
+            Reject(bad);
+            File.WriteAllBytes(bad, new byte[550000]); // Truncated legacy image
+            Reject(bad);
+            core.UseBIOS = true;
+            Reject(slot);
+            core.UseBIOS = false;
+            rom[300] = 1;
+            File.WriteAllBytes(cart, rom);
+            core.LoadTestROM(cart);
+            Reject(slot); // Same path, header and backup type; different cartridge data.
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+        }
     }
 
     private static void Check(bool valid, string description)

@@ -127,7 +127,7 @@ internal static class HardwareChecks
                 if (!core.IsRunning || core.DebuggerPaused || step > 300000 ||
                     core.PC is >= 0x4000 and < 0x02000000 or >= 0x0E010000)
                     throw new InvalidDataException($"CPU stopped at {core.PC:X8}");
-                if (core.StepCycle()) break;
+                if (core.StepCycle(batchHalt: true)) break;
             }
         }
     }

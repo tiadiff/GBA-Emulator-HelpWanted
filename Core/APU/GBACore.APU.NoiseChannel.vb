@@ -1,6 +1,6 @@
 Partial Public Class GBACore
     Partial Public Class GBA_APU
-        Public Class NoiseChannel
+        Partial Public Class NoiseChannel
             Public Enable As Boolean = False
             Private LFSR As Integer = &H7FFF
             Private FreqTimer As Integer = 0
@@ -16,6 +16,8 @@ Partial Public Class GBACore
                 Enable = False
                 LFSR = &H7FFF
                 FreqTimer = 0
+                EnvVol = 0
+                EnvTimer = 0
                 LengthCounter = 0
             End Sub
 

@@ -1,6 +1,6 @@
 Partial Public Class GBACore
     Partial Public Class GBA_APU
-        Public Class WaveChannel
+        Partial Public Class WaveChannel
             Public Enable As Boolean = False
             Public WaveRAM(1)() As Byte
             Private FreqTimer As Integer = 0
@@ -51,6 +51,7 @@ Partial Public Class GBACore
                 Enable = False
                 WavePos = 0
                 FreqTimer = 0
+                FreqReg = 0
                 LengthCounter = 0
             End Sub
 

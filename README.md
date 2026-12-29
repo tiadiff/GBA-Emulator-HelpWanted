@@ -33,6 +33,12 @@ Both runs used a fresh instance per ROM or test group. Nine more visual or measu
 
 [Reproduce the results](docs/test-results.md) · [See all 11 mGBA score rows](docs/images/vb-gba-mgba-r83.png) · [Report a reproducible issue](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues/new)
 
+## Can I resume a game?
+
+[Four homebrew sessions](docs/test-results.md#homebrew-sessions) ran for 38,300 frames in HLE mode. Double Maze completed all 40 levels using only controller inputs. A fresh boot showed all 40 checkmarks. Bento Block restored the board, Paws Off! its high score, and Dustline the saved position.
+
+The same tests caught a save-state bug that a screenshot would miss: after a reload, the picture matched but the sound did not. Replaying 300 frames per game now matches **all 1,200 frames** for audio, pixels, clock and program counter. These checks use `--sessions` in the source build and are separate from the hardware scores.
+
 ## What works
 
 - **Processor:** ARM7TDMI, ARM and Thumb instructions, pipeline refills and operand-dependent multiply timing.
@@ -40,7 +46,7 @@ Both runs used a fresh instance per ROM or test group. Nine more visual or measu
 - **Graphics:** tiled, affine and bitmap backgrounds, sprites, windows, alpha blending and brightness.
 - **Sound:** two pulse channels, wave RAM, noise, DirectSound FIFOs, stereo routing and selectable PWM resolution. Each channel can be muted.
 - **BIOS:** optional. Without a BIOS file its functions are emulated.
-- **Saves:** EEPROM, SRAM and Flash in `.sav` files, and nine save states.
+- **Saves:** raw SRAM, Flash and EEPROM files, plus nine slots with audio, video and timing state.
 - **Comfort:** drag and drop, recent games, window from 1x to 4x, fast-forward, configurable keys.
 - **Debugging:** disassembler, memory, I/O registers, tiles, tilemaps, sprites, blending, sound channels and an oscilloscope, each in its own window.
 
@@ -82,6 +88,12 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 
 *Options > Settings* changes them. An Xbox controller works too: A for A, B or X for B, LB and RB for L and R, the D-pad or the left stick to move.
 
+### Saving and upgrading
+
+Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. This build can read earlier slots, but old builds cannot load the new format. Older slots have no sound phase or cartridge identity. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
+
+Loading a slot preserves the paused/running state. It does not overwrite the on-disk battery save just because you went back in time. The next in-game save can still change it. If an autosave fails, the emulator keeps the pending data for another attempt. The diagnostic modes do not use your normal saves.
+
 ## Code map
 
 | Folder | Contents |
@@ -91,7 +103,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 | `Core/Graphics` | Backgrounds, sprites, windows and blending |
 | `Core/APU` | Sound channels and mixing |
 | `Core` | Main loop, interrupts, timers, loading, save states |
-| `HeadlessTest` | mGBA and hardware ROM runner, plus ROM-free CPU, timing and memory checks |
+| `HeadlessTest` | mGBA, hardware, audio/video and homebrew session runners, plus ROM-free checks |
 | `UI` | The window of the game and the debug windows |
 | `Config` | Settings, kept in `config.json` |
 

@@ -48,8 +48,9 @@ Partial Public Class GBACore
 
     Private Sub LoadCartridge(path As String, patchLogo As Boolean)
         If File.Exists(path) Then
+            Dim bytes = ReadBounded(path, ROM.Length)
             ResetCore()
-            Dim bytes = File.ReadAllBytes(path)
+            cartridgeId = System.Security.Cryptography.SHA256.HashData(bytes)
             ' Oltre la ROM il bus Game Pak restituisce i 16 bit bassi dell'indirizzo in halfword.
             For offset As Integer = bytes.Length And Not 1 To ROM.Length - 2 Step 2
                 ROM(offset) = CByte((offset >> 1) And &HFF)
@@ -122,6 +123,8 @@ Partial Public Class GBACore
                 SkipBIOS() ' Salta il BIOS e vai dritto a 0x08000000
             End If
             IsRunning = True
+        Else
+            Throw New FileNotFoundException("ROM non trovata.", path)
         End If
     End Sub
 
@@ -162,6 +165,7 @@ Partial Public Class GBACore
         IsRunning = False
         IsHalted = False
         BatteryModified = False
+        batteryTemplate = Nothing
         suspendedSwi = Nothing
         HLEStates.Clear()
         HLECounter = 0
@@ -171,6 +175,9 @@ Partial Public Class GBACore
         irqReady = Long.MaxValue
         pendingTimers = 0
         lcdIrqMask = 0
+        lcdIrqAt = 0
+        Array.Clear(pendingTimerValue)
+        Array.Clear(dmaReadyAt)
         pipelineEmpty = True
         BreakFetchSequence()
 

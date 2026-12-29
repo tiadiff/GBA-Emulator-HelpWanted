@@ -5,7 +5,17 @@ Imports System.Runtime.InteropServices
 Partial Public Class GBACore
     Private BIOS(16383) As Byte
     Private biosLatch As UInteger
-    Private ROM(33554432) As Byte
+    Private ReadOnly ROM As Byte()
+
+    Public Sub New()
+        Me.New(New Byte(33554431) {})
+    End Sub
+
+    ' Il controllo preliminare degli slot non esegue codice e non alloca una seconda ROM.
+    Private Sub New(romBuffer As Byte())
+        ROM = romBuffer
+    End Sub
+
     Public SRAM(32767) As Byte     ' Cartridge Backup SRAM/FRAM (32KB)
     Public EEPROMData(8191) As Byte ' Cartridge Backup EEPROM (max 8KB)
     Private EEPROMAddress As Integer = 0

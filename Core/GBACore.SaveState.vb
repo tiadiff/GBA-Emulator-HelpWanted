@@ -1,4 +1,5 @@
 Imports System.IO
+Imports System.Security.Cryptography
 
 Partial Public Class GBACore
     Public Enum BackupMediaType
@@ -10,243 +11,413 @@ Partial Public Class GBACore
         FLASH1M
     End Enum
 
-    Public Sub LoadBattery(savPath As String)
-        If Not File.Exists(savPath) Then Return
+    ' Scrivere prima nella stessa directory: un errore non tronca l'ultimo file valido.
+    Private Shared Sub WriteAtomic(destination As String, bytes As Byte())
+        Dim target = Path.GetFullPath(destination)
+        Dim temporary = target & "." & Guid.NewGuid().ToString("N") & ".tmp"
+        Dim created = False
         Try
-            Dim bytes = File.ReadAllBytes(savPath)
-            Select Case CartBackupType
-                Case BackupMediaType.SRAM
-                    Array.Copy(bytes, SRAM, Math.Min(bytes.Length, SRAM.Length))
-                Case BackupMediaType.EEPROM
-                    Array.Copy(bytes, EEPROMData, Math.Min(bytes.Length, EEPROMData.Length))
-                Case BackupMediaType.FLASH, BackupMediaType.FLASH512, BackupMediaType.FLASH1M
-                    Array.Copy(bytes, FlashData, Math.Min(bytes.Length, FlashData.Length))
-            End Select
-        Catch
+            Using stream As New FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                created = True
+                stream.Write(bytes, 0, bytes.Length)
+                stream.Flush(True)
+            End Using
+            File.Move(temporary, target, overwrite:=True)
+            created = False
+        Finally
+            If created Then File.Delete(temporary)
         End Try
+    End Sub
+
+    Private Shared Function ReadBounded(path As String, limit As Integer) As Byte()
+        Using stream As New FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+            If stream.Length < 1 OrElse stream.Length > limit Then
+                Throw New InvalidDataException("Dimensione del file non valida.")
+            End If
+            Dim data(CInt(stream.Length) - 1) As Byte
+            stream.ReadExactly(data, 0, data.Length)
+            Return data
+        End Using
+    End Function
+
+    ' Alcuni emulatori riempiono i file SRAM/Flash fino a 64 o 128 KiB.
+    ' Conservare i byte aggiuntivi sul disco, non sulla cartuccia emulata.
+    Private batteryTemplate As Byte()
+
+    Private Function BatteryData() As Byte()
+        Select Case CartBackupType
+            Case BackupMediaType.SRAM
+                Return SRAM
+            Case BackupMediaType.EEPROM
+                Return EEPROMData
+            Case BackupMediaType.FLASH, BackupMediaType.FLASH512, BackupMediaType.FLASH1M
+                Return FlashData
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
+    Private Function BatteryLength(data As Byte()) As Integer
+        If CartBackupType = BackupMediaType.FLASH OrElse CartBackupType = BackupMediaType.FLASH512 Then Return 65536
+        Return data.Length
+    End Function
+
+    Public Sub LoadBattery(savPath As String)
+        Dim target = BatteryData()
+        If target Is Nothing Then Return
+        Dim bytes As Byte()
+        Try
+            bytes = ReadBounded(savPath, FlashData.Length)
+        Catch ex As FileNotFoundException
+            Return ' Prima partita, nessun salvataggio.
+        End Try
+        Dim size = BatteryLength(target)
+        Dim shortEeprom = CartBackupType = BackupMediaType.EEPROM AndAlso bytes.Length = 512
+        Dim padded = size >= SRAM.Length AndAlso size < bytes.Length AndAlso
+                     (bytes.Length = 65536 OrElse bytes.Length = 131072)
+        If bytes.Length <> size AndAlso Not shortEeprom AndAlso Not padded Then
+            Throw New InvalidDataException($"Dimensione del salvataggio non compatibile con {CartBackupType}.")
+        End If
+        If shortEeprom Then Array.Clear(target)
+        Array.Copy(bytes, target, Math.Min(bytes.Length, size))
+        batteryTemplate = If(bytes.Length = size, Nothing, bytes)
+        BatteryModified = False
     End Sub
 
     Public Sub SaveBattery(savPath As String)
-        Try
-            Select Case CartBackupType
-                Case BackupMediaType.SRAM
-                    File.WriteAllBytes(savPath, SRAM)
-                Case BackupMediaType.EEPROM
-                    File.WriteAllBytes(savPath, EEPROMData)
-                Case BackupMediaType.FLASH, BackupMediaType.FLASH512
-                    Dim data(65535) As Byte
-                    Array.Copy(FlashData, data, 65536)
-                    File.WriteAllBytes(savPath, data)
-                Case BackupMediaType.FLASH1M
-                    File.WriteAllBytes(savPath, FlashData)
-            End Select
-        Catch
-        End Try
+        Dim data = BatteryData()
+        If data Is Nothing Then Return
+        Dim size = BatteryLength(data)
+        Dim bytes As Byte()
+        If batteryTemplate IsNot Nothing AndAlso batteryTemplate.Length > size Then
+            bytes = DirectCast(batteryTemplate.Clone(), Byte())
+        Else
+            If CartBackupType = BackupMediaType.EEPROM AndAlso batteryTemplate IsNot Nothing AndAlso
+                batteryTemplate.Length = 512 AndAlso Not data.Skip(512).Any(Function(b) b <> 0) Then size = 512
+            bytes = New Byte(size - 1) {}
+        End If
+        Array.Copy(data, bytes, size)
+        WriteAtomic(savPath, bytes)
+        BatteryModified = False
     End Sub
 
-    ' Coda opzionale: i file precedenti finiscono dopo IsHalted o dopo i latch.
-    ' Gli stati si salvano fra istruzioni, non durante una coppia lettura/scrittura DMA.
+    Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
+    Private Const SlotVersion As Integer = 1
+    Private Const DigestSize As Integer = 32
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
     Private Const HleStateV1 As UInteger = &H31454C48UI ' HLE1
+    Private cartridgeId(DigestSize - 1) As Byte
 
-    Private Sub WriteClockState(writer As BinaryWriter)
-        writer.Write(ClockStateV1)
-        writer.Write(masterClock)
-        writer.Write(irqReady)
-        writer.Write(lcdIrqMask)
-        writer.Write(lcdIrqAt)
-        writer.Write(pendingTimers)
-        For Each value In pendingTimerValue
-            writer.Write(value)
-        Next
-        writer.Write(pipelineEmpty)
-        writer.Write(fetchSequential)
-        writer.Write(prefetchClocks)
-        writer.Write(OpenBus)
-        writer.Write(dmaQueued)
-        writer.Write(dmaOnBus)
-        For i = 0 To 3
-            writer.Write(DMACurrentCount(i))
-            writer.Write(dmaReadyAt(i))
-        Next
-        writer.Write(BG2InternalX)
-        writer.Write(BG2InternalY)
-        writer.Write(BG3InternalX)
-        writer.Write(BG3InternalY)
-        writer.Write(captureRunning)
-        If suspendedSwi.Kind <> BiosWait.None Then
-            writer.Write(HleStateV1)
-            writer.Write(CByte(suspendedSwi.Kind))
-            writer.Write(suspendedSwi.ReturnPC)
-            writer.Write(suspendedSwi.ReturnStatus)
-            writer.Write(suspendedSwi.Mask)
-        End If
+    Private Function FirmwareId() As Byte()
+        Return If(UseBIOS, SHA256.HashData(BIOS), New Byte(DigestSize - 1) {})
+    End Function
+
+    Public Sub SaveState(path As String)
+        If APU Is Nothing Then Throw New InvalidOperationException("Nessuna partita da salvare.")
+        Using stream As New MemoryStream(1024 * 1024)
+            Using writer As New BinaryWriter(stream)
+                writer.Write(SlotMagic)
+                writer.Write(SlotVersion)
+                writer.Write(cartridgeId)
+                writer.Write(FirmwareId())
+                TransferState(New StateStream(writer), legacy:=False)
+                Using sha = SHA256.Create()
+                    writer.Write(sha.ComputeHash(stream.GetBuffer(), 0, CInt(stream.Length)))
+                End Using
+                WriteAtomic(path, stream.ToArray())
+            End Using
+        End Using
     End Sub
 
-    Private Sub ReadClockState(reader As BinaryReader)
-        suspendedSwi = Nothing
-        dmaActive = 0
-        captureRunning = False
-        If reader.BaseStream.Position = reader.BaseStream.Length OrElse reader.ReadUInt32() <> ClockStateV1 Then
-            ' Non ereditare eventi dalla partita precedente dopo un ripristino legacy.
+    Public Sub LoadState(path As String)
+        Dim bytes = ReadBounded(path, 2 * 1024 * 1024)
+        Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
+        Dim size = bytes.Length
+        If Not legacy Then
+            size -= DigestSize
+            If size < SlotMagic.Length + 4 + 2 * DigestSize Then Throw New InvalidDataException("Stato incompleto.")
+            Using sha = SHA256.Create()
+                If Not sha.ComputeHash(bytes, 0, size).SequenceEqual(bytes.Skip(size)) Then
+                    Throw New InvalidDataException("Stato danneggiato o incompleto.")
+                End If
+            End Using
+        End If
+
+        Using stream As New MemoryStream(bytes, 0, size, writable:=False)
+            Using reader As New BinaryReader(stream)
+                If Not legacy Then
+                    stream.Position = SlotMagic.Length
+                    If reader.ReadInt32() <> SlotVersion Then Throw New InvalidDataException("Versione dello stato non supportata.")
+                    If Not reader.ReadBytes(DigestSize).SequenceEqual(cartridgeId) Then
+                        Throw New InvalidDataException("Lo stato appartiene a un'altra ROM.")
+                    End If
+                    If Not reader.ReadBytes(DigestSize).SequenceEqual(FirmwareId()) Then
+                        Throw New InvalidDataException("Lo stato richiede lo stesso BIOS o la stessa modalità HLE.")
+                    End If
+                End If
+                ' Il primo passaggio non tocca la partita attiva, neanche se un vecchio
+                ' slot senza checksum è troncato a metà della RAM o di una periferica.
+                Dim start = stream.Position
+                Dim staging As New GBACore(Array.Empty(Of Byte)())
+                staging.APU = New GBA_APU(staging, playAudio:=False)
+                staging.TransferState(New StateStream(reader), legacy)
+                If stream.Position <> stream.Length Then Throw New InvalidDataException("Dati imprevisti nello stato.")
+                If staging.CartBackupType <> CartBackupType Then Throw New InvalidDataException("Tipo di backup non compatibile.")
+                stream.Position = start
+                If APU Is Nothing Then APU = New GBA_APU(Me, playAudio:=False)
+                TransferState(New StateStream(reader), legacy)
+            End Using
+        End Using
+        ' Un rewind dello slot non deve riscrivere automaticamente il salvataggio della cartuccia.
+        BatteryModified = False
+        APU.WaveProvider.ClearBuffer()
+        Array.Clear(FramePixels)
+        Array.Clear(WinMaskCache)
+        Array.Clear(ObjWinPixelsCache)
+    End Sub
+
+    ' Conserva l'ordine del formato storico fino a IsHalted. Le versioni successive
+    ' hanno aggiunto i latch del bus, il clock e la continuazione delle SWI.
+    Private Sub TransferState(state As StateStream, legacy As Boolean)
+        For Each data As Array In {WRAM, IRAM, PaletteRAM, VRAM, OAM, IO, SRAM, EEPROMData, FlashData}
+            state.Block(data)
+        Next
+        For Each bank As Array In New Array() {
+            UserRegs, FIQRegs, SVCRegs, ABTRegs, IRQRegs, UNDRegs, SPSRs,
+            TM_Counter, TM_Reload, TM_Control, TM_Ticks, DMASrc, DMADst
+        }
+            state.Block(bank)
+        Next
+        state.Field(CPSR)
+        state.Field(ExePC)
+        state.Field(KeyState)
+        state.Field(InternalVCount)
+        state.Field(CycleCount)
+        state.Field(WaitCnt)
+        state.Field(MemCtrl)
+        state.Field(EEPROMAddress)
+        state.Field(FlashState)
+        state.Field(FlashBank)
+        Dim backup = CInt(CartBackupType)
+        state.Field(backup)
+        state.Field(IsHalted)
+        If state.Reading Then
+            If backup < 0 OrElse backup > CInt(BackupMediaType.FLASH1M) OrElse
+                FlashBank < 0 OrElse FlashBank > 1 OrElse FlashState < 0 OrElse FlashState > 8 OrElse
+                InternalVCount < 0 OrElse InternalVCount >= 228 OrElse CycleCount < 0 OrElse CycleCount >= LineClocks Then
+                Throw New InvalidDataException("Registri dello stato non validi.")
+            End If
+            CartBackupType = CType(backup, BackupMediaType)
+            dmaActive = 0
+            suspendedSwi = Nothing
+            captureRunning = False
+            HLECounter = 0
+            HLEStates.Clear()
+            frameReady = False
+        End If
+        If legacy AndAlso state.AtEnd Then
+            biosLatch = 0
+            Array.Clear(DMALatch)
+        Else
+            state.Field(biosLatch)
+            state.Block(DMALatch)
+        End If
+        TransferClock(state, legacy)
+        If legacy Then
+            ' Non esiste una fase audio nei vecchi slot. Ricostruire almeno il
+            ' routing dai registri, senza continuare la musica della partita attuale.
+            ResetLineCaches()
+            APU.Reset()
+            For offset = &H60 To &H84 Step 2
+                WriteSoundControl(offset, ReadIO16(CUInt(offset)), True)
+            Next
+            If ReadIO16(&H88) <> 0 Then WriteSoundControl(&H88, ReadIO16(&H88), True)
+            Return
+        End If
+        TransferHleCalls(state)
+        APU.TransferState(state)
+        TransferDisplay(state)
+    End Sub
+
+    Private Sub TransferClock(state As StateStream, legacy As Boolean)
+        If legacy AndAlso state.AtEnd Then
             masterClock = CLng(InternalVCount) * LineClocks + CycleCount
             irqReady = Long.MaxValue
             lcdIrqMask = 0
+            lcdIrqAt = 0
             pendingTimers = 0
+            Array.Clear(pendingTimerValue)
             pipelineEmpty = True
             BreakFetchSequence()
             OpenBus = 0
             dmaQueued = 0
             dmaOnBus = False
+            Array.Clear(dmaReadyAt)
             For i = 0 To 3
                 DMACurrentCount(i) = DmaCount(i)
             Next
             ReloadBGAffineRegisters()
             Return
         End If
-        masterClock = reader.ReadInt64()
-        irqReady = reader.ReadInt64()
-        lcdIrqMask = reader.ReadInt32()
-        lcdIrqAt = reader.ReadInt64()
-        pendingTimers = reader.ReadInt32()
-        For i = 0 To pendingTimerValue.Length - 1
-            pendingTimerValue(i) = reader.ReadUInt16()
-        Next
-        pipelineEmpty = reader.ReadBoolean()
-        fetchSequential = reader.ReadBoolean()
-        prefetchClocks = reader.ReadInt32()
-        OpenBus = reader.ReadUInt32()
-        dmaQueued = reader.ReadInt32()
-        dmaOnBus = reader.ReadBoolean()
+        state.Tag(ClockStateV1)
+        state.Field(masterClock)
+        state.Field(irqReady)
+        state.Field(lcdIrqMask)
+        state.Field(lcdIrqAt)
+        state.Field(pendingTimers)
+        state.Block(pendingTimerValue)
+        state.Field(pipelineEmpty)
+        state.Field(fetchSequential)
+        state.Field(prefetchClocks)
+        state.Field(OpenBus)
+        state.Field(dmaQueued)
+        state.Field(dmaOnBus)
         For i = 0 To 3
-            DMACurrentCount(i) = reader.ReadInt32()
-            dmaReadyAt(i) = reader.ReadInt64()
+            state.Field(DMACurrentCount(i))
+            state.Field(dmaReadyAt(i))
         Next
-        BG2InternalX = reader.ReadInt32()
-        BG2InternalY = reader.ReadInt32()
-        BG3InternalX = reader.ReadInt32()
-        BG3InternalY = reader.ReadInt32()
-        If reader.BaseStream.Position < reader.BaseStream.Length Then captureRunning = reader.ReadBoolean()
-        ' Coda presente solo durante una SWI HLE sospesa. Un vecchio salvataggio
-        ' non deve ereditare la continuazione di un'altra sessione.
-        If reader.BaseStream.Length - reader.BaseStream.Position >= 15 AndAlso reader.ReadUInt32() = HleStateV1 Then
-            suspendedSwi = New HleContinuation With {
-                .Kind = CType(reader.ReadByte(), BiosWait), .ReturnPC = reader.ReadUInt32(),
-                .ReturnStatus = reader.ReadUInt32(), .Mask = reader.ReadUInt16()
-            }
-        End If
+        state.Field(BG2InternalX)
+        state.Field(BG2InternalY)
+        state.Field(BG3InternalX)
+        state.Field(BG3InternalY)
+        If legacy AndAlso state.AtEnd Then Return
+        state.Field(captureRunning)
+        If legacy AndAlso state.AtEnd Then Return
+        state.Tag(HleStateV1)
+        Dim kind = CByte(suspendedSwi.Kind)
+        state.Field(kind)
+        If kind > CByte(BiosWait.CopyDma) Then Throw New InvalidDataException("Attesa BIOS sconosciuta.")
+        If state.Reading Then suspendedSwi.Kind = CType(kind, BiosWait)
+        state.Field(suspendedSwi.ReturnPC)
+        state.Field(suspendedSwi.ReturnStatus)
+        state.Field(suspendedSwi.Mask)
     End Sub
 
-    Public Sub SaveState(path As String)
-        Try
-            Using fs As New System.IO.FileStream(path, System.IO.FileMode.Create)
-                Using bw As New System.IO.BinaryWriter(fs)
-                    bw.Write(WRAM)
-                    bw.Write(IRAM)
-                    bw.Write(PaletteRAM)
-                    bw.Write(VRAM)
-                    bw.Write(OAM)
-                    bw.Write(IO)
-                    bw.Write(SRAM)
-                    bw.Write(EEPROMData)
-                    bw.Write(FlashData)
-                    
-                    For Each reg In UserRegs : bw.Write(reg) : Next
-                    For Each reg In FIQRegs : bw.Write(reg) : Next
-                    For Each reg In SVCRegs : bw.Write(reg) : Next
-                    For Each reg In ABTRegs : bw.Write(reg) : Next
-                    For Each reg In IRQRegs : bw.Write(reg) : Next
-                    For Each reg In UNDRegs : bw.Write(reg) : Next
-                    For Each reg In SPSRs : bw.Write(reg) : Next
-                    For Each reg In TM_Counter : bw.Write(reg) : Next
-                    For Each reg In TM_Reload : bw.Write(reg) : Next
-                    For Each reg In TM_Control : bw.Write(reg) : Next
-                    For Each reg In TM_Ticks : bw.Write(reg) : Next
-                    For Each reg In DMASrc : bw.Write(reg) : Next
-                    For Each reg In DMADst : bw.Write(reg) : Next
-                    
-                    bw.Write(CPSR)
-                    bw.Write(ExePC)
-                    bw.Write(KeyState)
-                    bw.Write(InternalVCount)
-                    bw.Write(CycleCount)
-                    bw.Write(WaitCnt)
-                    bw.Write(MemCtrl)
-                    bw.Write(EEPROMAddress)
-                    bw.Write(FlashState)
-                    bw.Write(FlashBank)
-                    bw.Write(CInt(CartBackupType))
-                    bw.Write(IsHalted)
-                    bw.Write(biosLatch)
-                    For Each latch In DMALatch
-                        bw.Write(latch)
-                    Next
-                    WriteClockState(bw)
-                End Using
-            End Using
-        Catch
-        End Try
+    Private Sub TransferHleCalls(state As StateStream)
+        state.Field(HLECounter)
+        Dim count = HLEStates.Count
+        state.Field(count)
+        If count < 0 OrElse count > 1024 Then Throw New InvalidDataException("Stack HLE non valido.")
+        Dim addresses = HLEStates.Keys.OrderBy(Function(key) key).ToArray()
+        For i = 0 To count - 1
+            Dim address As UInteger = If(state.Reading, 0UI, addresses(i))
+            Dim entry As HLEState = If(state.Reading, Nothing, HLEStates(address))
+            state.Field(address)
+            state.Field(entry.ReturnCPSR)
+            state.Field(entry.ReturnPC)
+            state.Field(entry.ReturnThumb)
+            If state.Reading Then
+                If address < &HF0000000UI OrElse Not HLEStates.TryAdd(address, entry) Then
+                    Throw New InvalidDataException("Ritorno HLE non valido.")
+                End If
+            End If
+        Next
     End Sub
 
-    Public Sub LoadState(path As String)
-        If Not System.IO.File.Exists(path) Then Return
-        Try
-            Using fs As New System.IO.FileStream(path, System.IO.FileMode.Open)
-                Using br As New System.IO.BinaryReader(fs)
-                    Dim data = br.ReadBytes(WRAM.Length) : Array.Copy(data, WRAM, data.Length)
-                    data = br.ReadBytes(IRAM.Length) : Array.Copy(data, IRAM, data.Length)
-                    data = br.ReadBytes(PaletteRAM.Length) : Array.Copy(data, PaletteRAM, data.Length)
-                    data = br.ReadBytes(VRAM.Length) : Array.Copy(data, VRAM, data.Length)
-                    data = br.ReadBytes(OAM.Length) : Array.Copy(data, OAM, data.Length)
-                    data = br.ReadBytes(IO.Length) : Array.Copy(data, IO, data.Length)
-                    data = br.ReadBytes(SRAM.Length) : Array.Copy(data, SRAM, data.Length)
-                    data = br.ReadBytes(EEPROMData.Length) : Array.Copy(data, EEPROMData, data.Length)
-                    data = br.ReadBytes(FlashData.Length) : Array.Copy(data, FlashData, data.Length)
-                    
-                    For i As Integer = 0 To UserRegs.Length - 1 : UserRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To FIQRegs.Length - 1 : FIQRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To SVCRegs.Length - 1 : SVCRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To ABTRegs.Length - 1 : ABTRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To IRQRegs.Length - 1 : IRQRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To UNDRegs.Length - 1 : UNDRegs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To SPSRs.Length - 1 : SPSRs(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To TM_Counter.Length - 1 : TM_Counter(i) = br.ReadUInt16() : Next
-                    For i As Integer = 0 To TM_Reload.Length - 1 : TM_Reload(i) = br.ReadUInt16() : Next
-                    For i As Integer = 0 To TM_Control.Length - 1 : TM_Control(i) = br.ReadUInt16() : Next
-                    For i As Integer = 0 To TM_Ticks.Length - 1 : TM_Ticks(i) = br.ReadInt32() : Next
-                    For i As Integer = 0 To DMASrc.Length - 1 : DMASrc(i) = br.ReadUInt32() : Next
-                    For i As Integer = 0 To DMADst.Length - 1 : DMADst(i) = br.ReadUInt32() : Next
-                    
-                    CPSR = br.ReadUInt32()
-                    ExePC = br.ReadUInt32()
-                    KeyState = br.ReadUInt16()
-                    InternalVCount = br.ReadInt32()
-                    CycleCount = br.ReadInt32()
-                    WaitCnt = br.ReadUInt16()
-                    MemCtrl = br.ReadUInt32()
-                    EEPROMAddress = br.ReadInt32()
-                    FlashState = br.ReadInt32()
-                    FlashBank = br.ReadInt32()
-                    CartBackupType = CType(br.ReadInt32(), BackupMediaType)
-                    IsHalted = br.ReadBoolean()
-                    ' Gli stati precedenti non contengono i latch BIOS e DMA.
-                    biosLatch = 0
-                    Array.Clear(DMALatch, 0, DMALatch.Length)
-                    If fs.Length - fs.Position >= 4 * (1 + DMALatch.Length) Then
-                        biosLatch = br.ReadUInt32()
-                        For i As Integer = 0 To DMALatch.Length - 1
-                            DMALatch(i) = br.ReadUInt32()
-                        Next
-                    End If
-                    ReadClockState(br)
-                End Using
-            End Using
-            
-            ResetLineCaches()
-            Array.Clear(FramePixels, 0, FramePixels.Length)
-            Array.Clear(WinMaskCache, 0, WinMaskCache.Length)
-            Array.Clear(ObjWinPixelsCache, 0, ObjWinPixelsCache.Length)
-        Catch
-        End Try
+    ' Il renderer ricostruisce un frame al VBlank usando i registri e le palette
+    ' campionati per riga. In pausa nel debugger possono esserci righe già acquisite.
+    Private Sub TransferDisplay(state As StateStream)
+        For Each data As Array In New Array() {
+            bgHistory, linePalettes, blendControl, blendAlpha, blendY, swapGreen,
+            BG2X_Line, BG2Y_Line, BG2PA_Line, BG2PB_Line, BG2PC_Line, BG2PD_Line,
+            BG3X_Line, BG3Y_Line, BG3PA_Line, BG3PB_Line, BG3PC_Line, BG3PD_Line,
+            WIN0H_Line, WIN1H_Line, WIN0V_Line, WIN1V_Line, WININ_Line, WINOUT_Line,
+            MOSAIC_Line, DISPCNT_Line, BG0CNT_Line, BG1CNT_Line, BG2CNT_Line, BG3CNT_Line,
+            BG0HOFS_Line, BG0VOFS_Line, BG1HOFS_Line, BG1VOFS_Line,
+            BG2HOFS_Line, BG2VOFS_Line, BG3HOFS_Line, BG3VOFS_Line
+        }
+            state.Block(data)
+        Next
+        state.Field(oamDirty)
+        state.Field(oamBands)
+        If oamBands < 0 OrElse oamBands > 160 Then Throw New InvalidDataException("Numero di bande OBJ non valido.")
+        For i = 0 To oamBands - 1
+            state.Field(oamStart(i))
+            If oamStart(i) < 0 OrElse oamStart(i) >= 160 OrElse (i > 0 AndAlso oamStart(i) <= oamStart(i - 1)) Then
+                Throw New InvalidDataException("Banda OBJ non valida.")
+            End If
+            If oamSnapshots(i) Is Nothing Then oamSnapshots(i) = New Byte(1023) {}
+            state.Block(oamSnapshots(i))
+        Next
+        If state.Reading Then oamStart(oamBands) = 160
     End Sub
+
+    ' Ogni campo è elencato una sola volta, nello stesso ordine per lettura e scrittura.
+    Friend NotInheritable Class StateStream
+        Private ReadOnly input As BinaryReader
+        Private ReadOnly output As BinaryWriter
+        Public ReadOnly Reading As Boolean
+
+        Public Sub New(reader As BinaryReader)
+            input = reader
+            Reading = True
+        End Sub
+
+        Public Sub New(writer As BinaryWriter)
+            output = writer
+        End Sub
+
+        Public ReadOnly Property AtEnd As Boolean
+            Get
+                Return Reading AndAlso input.BaseStream.Position = input.BaseStream.Length
+            End Get
+        End Property
+
+        Public Sub Tag(expected As UInteger)
+            Dim actual = expected
+            Field(actual)
+            If actual <> expected Then Throw New InvalidDataException("Sezione dello stato non valida.")
+        End Sub
+
+        ' Array di primitivi a dimensioni fisse, nell'ordine little-endian dello slot originale.
+        Public Sub Block(data As Array)
+            Dim bytes = TryCast(data, Byte())
+            If bytes Is Nothing Then
+                bytes = New Byte(Buffer.ByteLength(data) - 1) {}
+                If Not Reading Then Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length)
+            End If
+            If Reading Then
+                input.BaseStream.ReadExactly(bytes, 0, bytes.Length)
+                If bytes IsNot data Then Buffer.BlockCopy(bytes, 0, data, 0, bytes.Length)
+            Else
+                output.Write(bytes)
+            End If
+        End Sub
+
+        Public Sub Field(ByRef value As Integer)
+            If Reading Then value = input.ReadInt32() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As UInteger)
+            If Reading Then value = input.ReadUInt32() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As UShort)
+            If Reading Then value = input.ReadUInt16() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As Long)
+            If Reading Then value = input.ReadInt64() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As Boolean)
+            If Reading Then value = input.ReadBoolean() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As SByte)
+            If Reading Then value = input.ReadSByte() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As Byte)
+            If Reading Then value = input.ReadByte() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As Single)
+            If Reading Then value = input.ReadSingle() Else output.Write(value)
+        End Sub
+
+        Public Sub Field(ByRef value As Double)
+            If Reading Then value = input.ReadDouble() Else output.Write(value)
+        End Sub
+    End Class
 End Class

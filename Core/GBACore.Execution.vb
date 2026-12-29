@@ -22,7 +22,13 @@ Partial Public Class GBACore
         End Get
     End Property
 
+    ' Il debugger avanza sempre di un solo clock in HALT. Il ciclo di un frame
+    ' può invece arrivare fino al primo evento che richiede la CPU o il bus.
     Public Function StepCycle() As Boolean
+        Return StepCycle(batchHalt:=False)
+    End Function
+
+    Public Function StepCycle(batchHalt As Boolean) As Boolean
         If Not IsRunning Then Return False
         frameReady = False
 
@@ -96,12 +102,32 @@ Partial Public Class GBACore
             If pipelineEmpty Then RefillPipeline()
         Else
             ' In HALT le periferiche restano attive, la CPU non effettua fetch.
-            AdvanceHardware(1)
+            AdvanceHardware(If(batchHalt, HaltClocks(), 1))
         End If
 
         If dmaQueued <> 0 Then ServiceDMA()
         PollInterrupts(wasHalted)
         Return frameReady
+    End Function
+
+    Private Function HaltClocks() As Integer
+        ' Sul fronte di enable di un timer, con IRQ in propagazione o con una
+        ' richiesta DMA in coda, conservare l'arbitraggio a singolo clock.
+        If pendingTimers <> 0 OrElse lcdIrqMask <> 0 OrElse dmaQueued <> 0 OrElse PendingInterrupts() <> 0 Then Return 1
+
+        ' AdvanceHardware spezza già l'intervallo sui latch affini. HBlank e
+        ' cambio di riga possono generare DMA/IRQ e vanno osservati subito.
+        Dim clocks = If(CycleCount < HBlankStart, HBlankStart, LineClocks) - CycleCount
+        For i = 0 To 3
+            Dim control = TM_Control(i)
+            If (control And &H84) <> &H80 Then Continue For ' Disabilitato o in cascata.
+            If TM_Ticks(i) < 0 Then Return 1
+            Dim divisor = TimerDivisor(control And 3)
+            Dim phase = CInt(masterClock And (divisor - 1))
+            Dim untilOverflow = (&H10000 - CInt(TM_Counter(i))) * divisor - phase
+            clocks = Math.Min(clocks, untilOverflow)
+        Next
+        Return clocks
     End Function
 
     Private Function PendingInterrupts() As Integer
