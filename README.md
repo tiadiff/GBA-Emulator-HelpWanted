@@ -25,6 +25,9 @@ Build this revision to reproduce HLE results. The earlier HW19 download requires
 | [NanoBoyAdvance hardware tests](https://github.com/nba-emu/hw-test) · self-checking ROMs | **11 / 11** |
 | [mGBA test suite v0-r83](https://github.com/mgba-emu/suite) · automated checks | **6,914 / 6,914** |
 | mGBA video comparisons · zero differing pixels | **5 / 5** |
+| [Audio and video checks](docs/test-results.md#audio-and-video-checks) · measurements on three homebrew ROMs | **20 / 20** |
+
+The new `--av` checks caught silent PSG channels and black test patterns that the previous tests missed. The same runner measured 8/20 with the previous HLE core and 20/20 after these fixes. The 20 checks measure PCM and pixels; they are **not** 20 more ROMs.
 
 Both runs used a fresh instance per ROM or test group. Nine more visual or measurement ROMs have no automatic verdict and are not in the score. These are test results, **not a claim of 100% game compatibility**.
 
@@ -35,7 +38,7 @@ Both runs used a fresh instance per ROM or test group. Nine more visual or measu
 - **Processor:** ARM7TDMI, ARM and Thumb instructions, pipeline refills and operand-dependent multiply timing.
 - **Bus and interrupts:** Game Pak wait states and prefetch, DMA stalls, timer cascades, HALT wake-up and IRQ latency.
 - **Graphics:** tiled, affine and bitmap backgrounds, sprites, windows, alpha blending and brightness.
-- **Sound:** the four channels of the Game Boy and the two DirectSound channels. Each one can be muted.
+- **Sound:** two pulse channels, wave RAM, noise, DirectSound FIFOs, stereo routing and selectable PWM resolution. Each channel can be muted.
 - **BIOS:** optional. Without a BIOS file its functions are emulated.
 - **Saves:** EEPROM, SRAM and Flash in `.sav` files, and nine save states.
 - **Comfort:** drag and drop, recent games, window from 1x to 4x, fast-forward, configurable keys.

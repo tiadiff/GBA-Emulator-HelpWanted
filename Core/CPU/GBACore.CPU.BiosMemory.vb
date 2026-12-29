@@ -170,4 +170,97 @@ Partial Public Class GBACore
         R(1) = dst
         If halfword Then R(3) = If(buffered <> 0, CUInt(low), 0UI)
     End Sub
+
+    Private Sub BiosBitUnpack()
+        ' SWI 10h: leggere gli elementi dal bit meno significativo. Solo le
+        ' parole di destinazione complete vengono scritte, anche in VRAM.
+        Dim src = R(0)
+        Dim dst = R(1)
+        Dim info = R(2)
+        If (src And &HE000000UI) = 0 OrElse (info And &HE000000UI) = 0 Then Return
+        BiosAccess(info, False)
+        Dim count = CInt(Read16(info))
+        BiosAccess(info + 2UI, False)
+        Dim inputBits = CInt(Read8(info + 2UI))
+        BiosAccess(info + 3UI, False)
+        Dim outputBits = CInt(Read8(info + 3UI))
+        BiosAccess(info + 4UI, True)
+        Dim offset = Read32(info + 4UI)
+        If inputBits < 1 OrElse inputBits > 8 OrElse (inputBits And (inputBits - 1)) <> 0 Then Return
+        If outputBits < inputBits OrElse outputBits > 32 OrElse (outputBits And (outputBits - 1)) <> 0 Then Return
+        Dim mask = (1UI << inputBits) - 1UI
+        Dim result As UInteger = 0
+        Dim bits As Integer = 0
+        AdvanceHardware(107)
+        For i = 1 To count
+            Dim value As UInteger = CUInt(BiosReadStreamByte(src))
+            AdvanceHardware(12)
+            For bit = 0 To 7 Step inputBits
+                Dim item = (value >> bit) And mask
+                If item <> 0 OrElse (offset And &H80000000UI) <> 0 Then
+                    item += offset And &H7FFFFFFFUI
+                    AdvanceHardware(2)
+                End If
+                result = result Or (item << bits)
+                bits += outputBits
+                AdvanceHardware(22)
+                If bits = 32 Then
+                    BiosAccess(dst, True)
+                    Write32(dst, result)
+                    AdvanceHardware(1)
+                    dst += 4UI
+                    result = 0
+                    bits = 0
+                End If
+            Next
+        Next
+        R(0) = src
+        R(1) = dst
+        R(3) = CUInt(bits)
+    End Sub
+
+    Private Sub BiosRunLength(halfword As Boolean)
+        ' SWI 14h/15h. I blocchi raw e ripetuti condividono lo stesso buffer:
+        ' una coppia di byte nella versione VRAM può attraversare due blocchi.
+        Dim src = R(0)
+        Dim dst = R(1)
+        If (src And &HE000000UI) = 0 Then Return
+        BiosAccess(src, True)
+        Dim remaining = CInt(Read32(src) >> 8)
+        src += 4UI
+        Dim pending = -1
+        AdvanceHardware(If(halfword, 88, 85))
+        If remaining > 0 Then AdvanceHardware(If(halfword, 5, 4))
+        While remaining > 0
+            Dim header = BiosReadStreamByte(src)
+            Dim repeat = (header And &H80) <> 0
+            Dim count = Math.Min(remaining, (header And &H7F) + If(repeat, 3, 1))
+            Dim value = If(repeat, BiosReadStreamByte(src), 0)
+            AdvanceHardware(If(halfword, If(repeat, 27, 20), If(repeat, 17, 12)))
+            For i = 1 To count
+                If Not repeat Then value = BiosReadStreamByte(src)
+                If Not halfword Then
+                    AdvanceHardware(If(repeat, 6, 9))
+                    BiosAccess(dst, False)
+                    Write8(dst, CByte(value))
+                    dst += 1UI
+                Else
+                    AdvanceHardware(15)
+                    If pending < 0 Then
+                        pending = value
+                    Else
+                        AdvanceHardware(1)
+                        BiosAccess(dst, False)
+                        Write16(dst, CUShort(pending Or (value << 8)))
+                        pending = -1
+                        dst += 2UI
+                    End If
+                End If
+            Next
+            remaining -= count
+        End While
+        R(0) = src
+        R(1) = dst
+        R(3) = &H170UI
+    End Sub
 End Class

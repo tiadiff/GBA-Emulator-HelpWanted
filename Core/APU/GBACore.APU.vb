@@ -10,16 +10,15 @@ Partial Public Class GBACore
         Public WaveProvider As BufferedWaveProvider
 
         Private Const SAMPLE_RATE As Integer = 44100
-        Private Const CYCLES_PER_SAMPLE As Single = 16777216.0F / SAMPLE_RATE
-
-        Private sampleCycleAccumulator As Single = 0
-        Private fsCycleAccumulator As Integer = 0
-        Private fsStep As Integer = 0
-
-        ' Integratori per Anti-Aliasing (Boxcar Filter)
-        Private leftAccum As Single = 0
-        Private rightAccum As Single = 0
-        Private accumCycles As Single = 0
+        Private Const CpuRate As Integer = 16777216
+        Private fsCycleAccumulator As Integer
+        Private fsStep As Integer
+        Private heldLeft As Single
+        Private heldRight As Single
+        Private pwmElapsed As Integer
+        Private outputPhase As Integer
+        Private leftAccum As Double
+        Private rightAccum As Double
 
         ' Filtro Passa-Alto (DC Blocker)
         Private dcLeftIn As Single = 0, dcLeftOut As Single = 0
@@ -120,36 +119,34 @@ Partial Public Class GBACore
             SOUNDBIAS = &H200
             If WaveProvider IsNot Nothing Then WaveProvider.ClearBuffer()
 
-            sampleCycleAccumulator = 0
-            fsCycleAccumulator = 0
-            fsStep = 0
-
+            SampleBuffer.Clear()
+            outputPhase = 0
             leftAccum = 0
             rightAccum = 0
-            accumCycles = 0
             dcLeftIn = 0 : dcLeftOut = 0
             dcRightIn = 0 : dcRightOut = 0
+            lpLeftOut = 0 : lpRightOut = 0
+            oscDecimationCounter = 0
+            ResetPSGRegisters()
+            Array.Clear(Wave.WaveRAM(0))
+            Array.Clear(Wave.WaveRAM(1))
+        End Sub
 
-            Pulse1.Reset()
-            Pulse2.Reset()
-            Wave.Reset()
-            Noise.Reset()
+        Friend Sub PushFIFO(second As Boolean, value As UInteger, count As Integer)
+            Dim target = If(second, FIFOB, FIFOA)
+            For i = 0 To count - 1
+                If target.Count = 32 Then Exit For
+                target.Enqueue(CSByte(value And &HFFUI))
+                value >>= 8
+            Next
         End Sub
 
         Public Sub PushFIFOA(val32 As UInteger)
-            For i As Integer = 0 To 3
-                Dim b = CByte((val32 >> (i * 8)) And &HFF)
-                Dim sb = CSByte(If(b > 127, CInt(b) - 256, CInt(b)))
-                If FIFOA.Count < 32 Then FIFOA.Enqueue(sb)
-            Next
+            PushFIFO(False, val32, 4)
         End Sub
 
         Public Sub PushFIFOB(val32 As UInteger)
-            For i As Integer = 0 To 3
-                Dim b = CByte((val32 >> (i * 8)) And &HFF)
-                Dim sb = CSByte(If(b > 127, CInt(b) - 256, CInt(b)))
-                If FIFOB.Count < 32 Then FIFOB.Enqueue(sb)
-            Next
+            PushFIFO(True, val32, 4)
         End Sub
 
         Public Sub ResetFIFOA()
@@ -180,72 +177,77 @@ Partial Public Class GBACore
             End If
         End Sub
 
+        Private Sub ClockSequencer()
+            If (fsStep And 1) = 0 Then
+                Pulse1.ClockLength()
+                Pulse2.ClockLength()
+                Wave.ClockLength()
+                Noise.ClockLength()
+            End If
+            If fsStep = 2 OrElse fsStep = 6 Then Pulse1.ClockSweep()
+            If fsStep = 7 Then
+                Pulse1.ClockEnvelope()
+                Pulse2.ClockEnvelope()
+                Noise.ClockEnvelope()
+            End If
+            fsStep = (fsStep + 1) And 7
+        End Sub
+
         Public Sub StepAPU(cycles As Integer)
             If (SOUNDCNT_X And &H80) = 0 Then Return
-
-            ' 1. Step dei canali PSG esattamente secondo i cicli hardware
-            Pulse1.StepChannel(cycles)
-            Pulse2.StepChannel(cycles)
-            Wave.StepChannel(cycles)
-            Noise.StepChannel(cycles)
-
-            ' 2. Sequenziatore a 512 Hz (Sweep, Length, Envelope)
-            fsCycleAccumulator += cycles
-            While fsCycleAccumulator >= 32768
-                fsCycleAccumulator -= 32768
-
-                If fsStep Mod 2 = 0 Then
-                    Pulse1.ClockLength()
-                    Pulse2.ClockLength()
-                    Wave.ClockLength()
-                    Noise.ClockLength()
+            ' Un passo della CPU non equivale a un campione. SOUNDBIAS sceglie
+            ' un clock PWM da 32 a 256 KiHz e da 9 a 6 bit di risoluzione.
+            Dim mode As Integer = SOUNDBIAS >> 14
+            Dim period = 512 >> mode
+            While cycles > 0
+                Dim span = Math.Min(cycles, period - (fsCycleAccumulator And (period - 1)))
+                Pulse1.StepChannel(span)
+                Pulse2.StepChannel(span)
+                Wave.StepChannel(span)
+                Noise.StepChannel(span)
+                pwmElapsed += span
+                fsCycleAccumulator += span
+                cycles -= span
+                If fsCycleAccumulator = 32768 Then
+                    fsCycleAccumulator = 0
+                    ClockSequencer()
                 End If
-
-                If fsStep = 2 OrElse fsStep = 6 Then
-                    Pulse1.ClockSweep()
+                If (fsCycleAccumulator And (period - 1)) = 0 Then
+                    OutputHeldSample(pwmElapsed)
+                    pwmElapsed = 0
+                    Dim l As Single = 0
+                    Dim r As Single = 0
+                    If Not Core.FastForwarding Then MixAudio(l, r)
+                    heldLeft = Quantize(l, mode)
+                    heldRight = Quantize(r, mode)
                 End If
-
-                If fsStep = 7 Then
-                    Pulse1.ClockEnvelope()
-                    Pulse2.ClockEnvelope()
-                    Noise.ClockEnvelope()
-                End If
-                fsStep = (fsStep + 1) And 7
             End While
+        End Sub
 
-            ' 3. Ottieni lo stato istantaneo dell'audio (Salta il mixing pesante se FastForwarding)
-            Dim curL As Single = 0
-            Dim curR As Single = 0
-            
-            If Not Core.FastForwarding Then
-                MixAudio(curL, curR)
-            End If
+        Private Function Quantize(level As Single, mode As Integer) As Single
+            Dim bias As Integer = SOUNDBIAS And &H3FEUS
+            Dim dac = Math.Clamp(bias + CInt(Math.Floor(level * 0.5F)), 0, 1023)
+            Dim mask = -2 << mode
+            Return 2.0F * ((dac And mask) - (bias And mask))
+        End Function
 
-            ' 4. Accumula i campioni (Boxcar Integrator) per evitare l'Aliasing
-            leftAccum += curL * cycles
-            rightAccum += curR * cycles
-            accumCycles += cycles
-            sampleCycleAccumulator += cycles
-
-            ' 5. Genera i campioni a 44100 Hz quando si è accumulato abbastanza tempo
-            While sampleCycleAccumulator >= CYCLES_PER_SAMPLE
-                Dim overage = sampleCycleAccumulator - CYCLES_PER_SAMPLE
-                Dim validCycles = accumCycles - overage
-                If validCycles <= 0 Then validCycles = 1 ' Fallback di sicurezza
-
-                ' Media proporzionale (Sottraiamo la parte eccedente che appartiene al campione successivo)
-                Dim avgL = (leftAccum - (curL * overage)) / validCycles
-                Dim avgR = (rightAccum - (curR * overage)) / validCycles
-
-                OutputSampleToNAudio(avgL, avgR)
-                UpdateOscilloscope()
-
-                ' Manteniamo l'eccedenza per il prossimo campionamento
-                leftAccum = curL * overage
-                rightAccum = curR * overage
-                accumCycles = overage
-                sampleCycleAccumulator = overage
-
+        ' Ricampionamento con accumulatore intero: integra il segnale tenuto
+        ' tra due fronti PWM, dividendo un intervallo se attraversa il confine PCM.
+        Private Sub OutputHeldSample(clocks As Integer)
+            Dim ticks = clocks * SAMPLE_RATE
+            While ticks > 0
+                Dim portion = Math.Min(ticks, CpuRate - outputPhase)
+                leftAccum += CDbl(heldLeft) * portion
+                rightAccum += CDbl(heldRight) * portion
+                outputPhase += portion
+                ticks -= portion
+                If outputPhase = CpuRate Then
+                    OutputSampleToNAudio(CSng(leftAccum / CpuRate), CSng(rightAccum / CpuRate))
+                    UpdateOscilloscope()
+                    outputPhase = 0
+                    leftAccum = 0
+                    rightAccum = 0
+                End If
             End While
         End Sub
 
@@ -279,10 +281,10 @@ Partial Public Class GBACore
             Dim psgL As Single = 0
             Dim psgR As Single = 0
 
-            Dim outP1 = If((mask And 1) <> 0, Pulse1.GetSample() * 8.5F, 0.0F)
-            Dim outP2 = If((mask And 2) <> 0, Pulse2.GetSample() * 8.5F, 0.0F)
-            Dim outWv = If((mask And 4) <> 0, Wave.GetSample() * 8.5F, 0.0F)
-            Dim outNs = If((mask And 8) <> 0, Noise.GetSample() * 8.5F, 0.0F)
+            Dim outP1 = If((mask And 1) <> 0, Pulse1.GetSample() * 8.0F, 0.0F)
+            Dim outP2 = If((mask And 2) <> 0, Pulse2.GetSample() * 8.0F, 0.0F)
+            Dim outWv = If((mask And 4) <> 0, Wave.GetSample() * 16.0F, 0.0F)
+            Dim outNs = If((mask And 8) <> 0, Noise.GetSample() * 8.0F, 0.0F)
 
             ' Routing PSG
             If (SOUNDCNT_L And &H100) <> 0 Then psgR += outP1
@@ -295,8 +297,8 @@ Partial Public Class GBACore
             If (SOUNDCNT_L And &H4000) <> 0 Then psgL += outWv
             If (SOUNDCNT_L And &H8000) <> 0 Then psgL += outNs
 
-            left += (psgL * psgVolRatio * (leftMasterVol / 7.0F))
-            right += (psgR * psgVolRatio * (rightMasterVol / 7.0F))
+            left += (psgL * psgVolRatio * ((leftMasterVol + 1) / 8.0F))
+            right += (psgR * psgVolRatio * ((rightMasterVol + 1) / 8.0F))
         End Sub
 
         ' Variabili per il Filtro Passa-Basso (Simula il filtro analogico del GBA a ~4kHz)
@@ -357,7 +359,11 @@ Partial Public Class GBACore
 
         Public Sub ResetPSGRegisters()
             SOUNDCNT_L = 0
-            SOUNDCNT_H = 0
+            fsCycleAccumulator = 0
+            fsStep = 0
+            heldLeft = 0
+            heldRight = 0
+            pwmElapsed = 0
             Pulse1.NR10 = 0
             Pulse1.NR11 = 0 : Pulse1.NR12 = 0 : Pulse1.NR13 = 0 : Pulse1.NR14 = 0
             Pulse2.NR11 = 0 : Pulse2.NR12 = 0 : Pulse2.NR13 = 0 : Pulse2.NR14 = 0

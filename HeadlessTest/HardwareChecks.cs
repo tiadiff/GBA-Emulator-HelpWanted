@@ -37,7 +37,7 @@ internal static class HardwareChecks
         if (args.Length is < 2 or > 3 ||
             (args.Length == 3 && (!File.Exists(args[2]) || new FileInfo(args[2]).Length != 16384)))
         {
-            Console.Error.WriteLine("Usage: HeadlessTest --hardware <ROM directory or zip> [16 KiB BIOS]");
+            Console.Error.WriteLine("Usage: HeadlessTest <--hardware|--av> <ROM directory or zip> [16 KiB BIOS]");
             return 2;
         }
 
@@ -65,6 +65,8 @@ internal static class HardwareChecks
                 core.LoadTestROM(path, bios);
                 return core;
             }
+
+            if (args[0] == "--av") return AvChecks.Run(Boot);
 
             int passed = 0;
             foreach (string file in SmolkaTests)
@@ -115,7 +117,7 @@ internal static class HardwareChecks
         }
     }
 
-    private static void Advance(GBACore core, int frames, int buttons = 0)
+    internal static void Advance(GBACore core, int frames, int buttons = 0)
     {
         core.KeyState = (ushort)(0x3ff ^ buttons);
         for (int frame = 0; frame < frames; frame++)

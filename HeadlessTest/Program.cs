@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using WinFormsApp1;
 
 if (args is ["--self-test"]) return TimingChecks.Run();
-if (args is ["--hardware", ..]) return HardwareChecks.Run(args);
+if (args is ["--hardware" or "--av", ..]) return HardwareChecks.Run(args);
 
 // Eleven scored menu entries in mGBA suite v0-r76 and v0-r83.
 const int groupCount = 11;
@@ -15,7 +15,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     (args.Length == 3 && (!File.Exists(args[2]) || new FileInfo(args[2]).Length != 16384)))
 {
     Console.Error.WriteLine("Usage: HeadlessTest <suite.gba> <all|video|menu index 0-10> [16 KiB BIOS]");
-    Console.Error.WriteLine("       HeadlessTest --hardware <ROM directory or zip> [16 KiB BIOS]");
+    Console.Error.WriteLine("       HeadlessTest <--hardware|--av> <ROM directory or zip> [16 KiB BIOS]");
     Console.Error.WriteLine("       HeadlessTest --self-test");
     return 2;
 }

@@ -109,6 +109,31 @@ The runner cold-starts each test with no battery file, using the same direct boo
 
 Nine additional ROMs were inspected separately: three Smolka display demos, five NBA graphics references and two sample paths in one NBA RAM timing utility. These do not give an automated score and are not included. The timing utility uses SRAM for measurements despite having no save tag; the sample run selected SRAM explicitly. No commercial games, BIOS or test ROM images are bundled with this repository. The [scorecard](images/vb-gba-hw19.png) shows cropped output from Smolka’s ARM test and the NBA PPU status / DMA test, not a combined ROM screen.
 
+## Audio and video checks
+
+`--av` measures the emulator's digital output using three homebrew ROMs. It reported **20/20 both with HLE and with a local BIOS** on the packaged build. For a control, the same runner with the previous HLE core (`6d5452c`) reported **8/20**: ten PSG-related checks and two graphics checks failed. These checks are separate from the ROMs' own verdicts and from the mGBA counts.
+
+Place these unmodified files at the root of one folder or ZIP. They are not part of the Windows package. Use the indicated revisions; inputs and screenshot comparisons are frame-specific.
+
+| Author / version | File | SHA-256 |
+| :--- | :--- | :--- |
+| [Cajun Panda v1.1.0](https://github.com/cajunpanda/gba-audio-test/releases/download/v1.1.0/gba-audio-test.gba) | `gba-audio-test.gba` | `fb8b3a5677ae66fb80feedbfefb04c6e83e73e63c431a8a286494976113b2c03` |
+| [160p Test Suite v0.23](https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/240pee_mb.gba) | `240pee_mb.gba` | `47844f7140738a06f8f3bc09780da3ab095539a250b870f614feed561d9d6f34` |
+| [Velipso sound demo cc5918e](https://raw.githubusercontent.com/velipso/gba-sound-demo/cc5918e9d6c298c7464a6815200f7e00f98f15c3/rates.gba) | `rates.gba` | `6a09846312bb96afe122466e8ae45d82fd404bfb84ac935f2456b0ef50900233` |
+
+```powershell
+$av = 'C:\GBA\ROM-AV.zip'
+dotnet run --project HeadlessTest -c Release --no-build -- --av $av
+# Optional alternate run using a local BIOS
+dotnet run --project HeadlessTest -c Release --no-build -- --av $av $bios
+```
+
+- [Cajun Panda](https://github.com/cajunpanda/gba-audio-test/tree/v1.1.0) (MIT): reference and dual tones, isolated left/right, sweep and steps, descending volume, noise activity, wave playback, tone across all four SOUNDBIAS settings, DirectSound and silence. Three more checks match the author's stereo, PWM and DirectSound screens. For each reference PNG take the center of each 3-by-3 block, retain the high 5 bits of each RGB component and hash the row-major byte triples. Only the resulting hashes are stored in the runner.
+- [Velipso](https://github.com/velipso/gba-sound-demo/tree/cc5918e9d6c298c7464a6815200f7e00f98f15c3) (Unlicense): check the 256 Hz and 4096 Hz presets on both channels.
+- [Pinobatch](https://github.com/pinobatch/240p-test-mini/tree/v0.23/gba) (GPL): compare all 38,400 pixels of the 160p linearity pattern against the expected 12:4 grid blend, sample both directions of the 32-step gray ramp, and check for a nonblank three-tone sharpness pattern.
+
+The silent runner reads stereo 16-bit PCM at 44,100 Hz. Tone checks use the frequency implied by the integer divider, require RMS of at least 80 and at least 48% of signal power at the expected frequency. Muted channels must have RMS no higher than 2. These checks do not certify analog output quality, every timing edge or full game compatibility. `--self-test` also covers bank switching, FIFO writes, RLE, BitUnPack, priority ties, wrapped windows, brightness and semi-transparent OBJ pixels without a ROM.
+
 ## Implementation references
 
 - GBA BIOS Reference: [integer square root](https://retrointernals.github.io/gba-bios-reference/swi_08_sqrt/), [fixed-point ArcTan](https://retrointernals.github.io/gba-bios-reference/swi_09_arctan/) and [ArcTan2](https://retrointernals.github.io/gba-bios-reference/swi_0A_arctan2/). The HLE timing model combines per-service overhead, operand-dependent operations and emulated bus costs.

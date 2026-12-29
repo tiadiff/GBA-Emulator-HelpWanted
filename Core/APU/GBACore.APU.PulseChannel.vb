@@ -2,7 +2,6 @@ Partial Public Class GBACore
     Partial Public Class GBA_APU
         Public Class PulseChannel
             Public IsPulse1 As Boolean
-            Private DutyCycle As Integer = 0
             Private FreqTimer As Integer = 0
             Private FreqReg As Integer = 0
             Private DutyPos As Integer = 0
@@ -41,15 +40,25 @@ Partial Public Class GBACore
                 LengthCounter = 0
             End Sub
 
+            Friend Sub WritePeriod(value As UShort)
+                NR13 = value And &HFFUS
+                NR14 = (value >> 8) And &H47US
+                FreqReg = value And &H7FFUS
+                If (value And &H8000US) <> 0 AndAlso (NR12 And &HF8) <> 0 Then Trigger()
+            End Sub
+
+            Friend Sub ReloadLength()
+                LengthCounter = 64 - (NR11 And &H3F)
+            End Sub
+
             Public Sub Trigger()
                 Enable = True
-                EnvVol = (NR12 >> 12) And &HF
-                EnvTimer = (NR12 >> 8) And 7
+                EnvVol = (NR12 >> 4) And &HF
+                EnvTimer = NR12 And 7
                 If EnvTimer = 0 Then EnvTimer = 8
-                FreqReg = NR13 Or ((NR14 And 7) << 8)
-                FreqTimer = (2048 - FreqReg) * 4
-                DutyCycle = (NR11 >> 6) And 3
-                LengthCounter = 64 - (NR11 And &H3F)
+                FreqReg = (NR13 And &HFF) Or ((NR14 And 7) << 8)
+                FreqTimer = (2048 - FreqReg) * 16
+                If LengthCounter = 0 Then LengthCounter = 64
 
                 If IsPulse1 Then
                     SweepShadowFreq = FreqReg
@@ -65,19 +74,19 @@ Partial Public Class GBACore
                 If Not Enable Then Return
                 FreqTimer -= cycles
                 While FreqTimer <= 0
-                    FreqTimer += (2048 - FreqReg) * 4
+                    FreqTimer += (2048 - FreqReg) * 16
                     DutyPos = (DutyPos + 1) And 7
                 End While
             End Sub
 
             Public Sub ClockEnvelope()
                 If Not Enable Then Return
-                Dim period = (NR12 >> 8) And 7
+                Dim period = NR12 And 7
                 If period = 0 Then Return
                 EnvTimer -= 1
                 If EnvTimer <= 0 Then
                     EnvTimer = period
-                    Dim isUp = (NR12 And &H800) <> 0
+                    Dim isUp = (NR12 And &H8) <> 0
                     If isUp AndAlso EnvVol < 15 Then
                         EnvVol += 1
                     ElseIf Not isUp AndAlso EnvVol > 0 Then
@@ -113,7 +122,7 @@ Partial Public Class GBACore
 
             Public Sub ClockLength()
                 If Not Enable Then Return
-                Dim lengthEnable = (NR14 And &H4000) <> 0
+                Dim lengthEnable = (NR14 And &H40) <> 0
                 If lengthEnable AndAlso LengthCounter > 0 Then
                     LengthCounter -= 1
                     If LengthCounter = 0 Then Enable = False
@@ -122,7 +131,7 @@ Partial Public Class GBACore
 
             Public Function GetSample() As Single
                 If Not Enable OrElse EnvVol = 0 Then Return 0
-                Return If(DutyPatterns(DutyCycle)(DutyPos) = 1, EnvVol, -EnvVol)
+                Return If(DutyPatterns((NR11 >> 6) And 3)(DutyPos) = 1, EnvVol, -EnvVol)
             End Function
         End Class
     End Class

@@ -2,6 +2,9 @@ Partial Public Class GBACore
     ' Il rendering è differito al VBlank, ma la palette può cambiare a ogni riga.
     Private ReadOnly linePalettes(160 * 1024 - 1) As Byte
     Private ReadOnly bgHistory(1) As UShort
+    Private ReadOnly blendControl(159) As UShort
+    Private ReadOnly blendAlpha(159) As UShort
+    Private ReadOnly blendY(159) As UShort
 
     Private Function LineColor(y As Integer, offset As Integer) As UShort
         Dim address = y * 1024 + offset
@@ -31,6 +34,7 @@ Partial Public Class GBACore
         Array.Clear(swapGreen)
         For y = 0 To 159
             Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
+            LatchBlend(y)
         Next
         bgHistory(0) = ReadIO16(0)
         bgHistory(1) = bgHistory(0)
@@ -87,7 +91,14 @@ Partial Public Class GBACore
         Array.Fill(swapGreen, (IO(2) And 1) <> 0, InternalVCount * 120 + firstPair, 120 - firstPair)
     End Sub
 
+    Private Sub LatchBlend(y As Integer)
+        blendControl(y) = ReadIO16(&H50UI)
+        blendAlpha(y) = ReadIO16(&H52UI)
+        blendY(y) = ReadIO16(&H54UI)
+    End Sub
+
     Private Sub SaveLineState(y As Integer)
+        LatchBlend(y)
         BG2PA_Line(y) = CShort(CUInt(IO(&H20)) Or (CUInt(IO(&H21)) << 8))
         BG2PB_Line(y) = CShort(CUInt(IO(&H22)) Or (CUInt(IO(&H23)) << 8))
         BG2PC_Line(y) = CShort(CUInt(IO(&H24)) Or (CUInt(IO(&H25)) << 8))

@@ -2,6 +2,15 @@ Imports System.Drawing
 Imports System.Runtime.InteropServices
 
 Partial Public Class GBACore
+    ' Intervallo semiaperto: con estremi invertiti sono visibili entrambe
+    ' le estremità dello schermo, non solo la parte dopo il limite iniziale.
+    Private Shared Function InWindow(coordinate As Integer, limits As UShort) As Boolean
+        Dim first As Integer = limits >> 8
+        Dim last As Integer = limits And 255
+        If first > last Then Return coordinate >= first OrElse coordinate < last
+        Return coordinate >= first AndAlso coordinate < last
+    End Function
+
     Private Sub BuildWindowMask()
         Dim anyObjWin = False
         For y = 0 To 159
@@ -38,24 +47,14 @@ Partial Public Class GBACore
             Dim outMask = CByte(winOut And &H3F)
             Dim objWMask = CByte((winOut >> 8) And &H3F)
 
-            Dim w0x2 = WIN0H_Line(y) And &HFF : Dim w0x1 = WIN0H_Line(y) >> 8
-            If w0x1 > w0x2 OrElse w0x2 > 240 Then w0x2 = 240
-            Dim w0y2 = WIN0V_Line(y) And &HFF : Dim w0y1 = WIN0V_Line(y) >> 8
-            If w0y1 > w0y2 OrElse w0y2 > 160 Then w0y2 = 160
-
-            Dim w1x2 = WIN1H_Line(y) And &HFF : Dim w1x1 = WIN1H_Line(y) >> 8
-            If w1x1 > w1x2 OrElse w1x2 > 240 Then w1x2 = 240
-            Dim w1y2 = WIN1V_Line(y) And &HFF : Dim w1y1 = WIN1V_Line(y) >> 8
-            If w1y1 > w1y2 OrElse w1y2 > 160 Then w1y2 = 160
-
-            Dim w0_active_y = (y >= w0y1 AndAlso y < w0y2)
-            Dim w1_active_y = (y >= w1y1 AndAlso y < w1y2)
+            Dim w0_active_y = win0Enabled AndAlso InWindow(y, WIN0V_Line(y))
+            Dim w1_active_y = win1Enabled AndAlso InWindow(y, WIN1V_Line(y))
 
             For x = 0 To 239
                 Dim i = y * 240 + x
-                If win0Enabled AndAlso w0_active_y AndAlso x >= w0x1 AndAlso x < w0x2 Then
+                If w0_active_y AndAlso InWindow(x, WIN0H_Line(y)) Then
                     WinMaskCache(i) = w0Mask
-                ElseIf win1Enabled AndAlso w1_active_y AndAlso x >= w1x1 AndAlso x < w1x2 Then
+                ElseIf w1_active_y AndAlso InWindow(x, WIN1H_Line(y)) Then
                     WinMaskCache(i) = w1Mask
                 ElseIf objWinEnabled AndAlso ObjWinPixelsCache(i) Then
                     WinMaskCache(i) = objWMask

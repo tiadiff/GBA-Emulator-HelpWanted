@@ -35,6 +35,69 @@ Partial Public Class GBACore
         InternalWrite32(address, value)
     End Sub
 
+    ' NRxx sono registri a 8 bit accoppiati sul bus a 16 bit. Non passare
+    ' il bit di trigger come parte della frequenza, né rigiocarlo su STRB.
+    Private Sub WriteSoundControl(off As Integer, value As UShort, writeLow As Boolean)
+        Dim lo = CByte(value And &HFFUS)
+        Dim hi = CByte(value >> 8)
+        If APU IsNot Nothing Then
+            Select Case off
+                Case &H60
+                    APU.Pulse1.NR10 = lo And &H7F
+                Case &H62, &H68
+                    Dim channel = If(off = &H62, APU.Pulse1, APU.Pulse2)
+                    channel.NR11 = lo
+                    channel.NR12 = hi
+                    If writeLow Then channel.ReloadLength()
+                    If (hi And &HF8) = 0 Then channel.Enable = False
+                Case &H64
+                    APU.Pulse1.WritePeriod(value)
+                Case &H6C
+                    APU.Pulse2.WritePeriod(value)
+                Case &H70
+                    APU.Wave.NR30 = lo And &HE0
+                    If (lo And &H80) = 0 Then APU.Wave.Enable = False
+                Case &H72
+                    APU.Wave.NR31 = lo
+                    APU.Wave.NR32 = hi
+                    If writeLow Then APU.Wave.ReloadLength()
+                Case &H74
+                    APU.Wave.WritePeriod(value)
+                Case &H78
+                    APU.Noise.NR41 = lo
+                    APU.Noise.NR42 = hi
+                    If writeLow Then APU.Noise.ReloadLength()
+                    If (hi And &HF8) = 0 Then APU.Noise.Enable = False
+                Case &H7C
+                    APU.Noise.NR43 = lo
+                    APU.Noise.NR44 = hi And &H40
+                    If (hi And &H80) <> 0 AndAlso (APU.Noise.NR42 And &HF8) <> 0 Then APU.Noise.Trigger()
+                Case &H80
+                    APU.SOUNDCNT_L = value And &HFF77US
+                Case &H82
+                    If (value And &H800US) <> 0 Then APU.ResetFIFOA()
+                    If (value And &H8000US) <> 0 Then APU.ResetFIFOB()
+                    APU.SOUNDCNT_H = value And &H770FUS
+                Case &H84
+                    If (APU.SOUNDCNT_X And &H80US) <> 0 AndAlso (lo And &H80) = 0 Then
+                        APU.ResetPSGRegisters()
+                        Array.Clear(IO, &H60, &H22)
+                    End If
+                    APU.SOUNDCNT_X = value And &H80US
+                Case &H88
+                    APU.SOUNDBIAS = value And &HC3FEUS
+            End Select
+        End If
+        Select Case off
+            Case &H64, &H6C, &H74, &H7C
+                hi = hi And &H7F
+            Case &H82
+                hi = hi And &H77
+        End Select
+        IO(off) = lo
+        IO(off + 1) = hi
+    End Sub
+
     Private Sub InternalWrite16(address As UInteger, value As UShort)
         If (address >> 25) = 7 Then
             InternalWrite8(address, CByte(value >> CInt((address And 1UI) * 8UI)))
@@ -79,84 +142,14 @@ Partial Public Class GBACore
                     QueueTimerWrite(off, value)
                     Return
                 End If
-                ' Master Sound Controls
-                If off = &H80 Then If APU IsNot Nothing Then APU.SOUNDCNT_L = value
-                If off = &H82 Then
-                    If APU IsNot Nothing Then
-                        APU.SOUNDCNT_H = value
-                        If (value And &H800) <> 0 Then APU.ResetFIFOA()
-                        If (value And &H8000) <> 0 Then APU.ResetFIFOB()
-                        APU.SOUNDCNT_H = APU.SOUNDCNT_H And Not &H8800US ' Clear reset bits
-                    End If
+                If off >= &H60 AndAlso off <= &H88 Then
+                    WriteSoundControl(off, value, True)
+                    Return
                 End If
-                If off = &H84 Then
-                    If APU IsNot Nothing Then
-                        Dim oldX = APU.SOUNDCNT_X
-                        APU.SOUNDCNT_X = (APU.SOUNDCNT_X And Not &H80US) Or (value And &H80US)
-                        If (oldX And &H80) <> 0 AndAlso (value And &H80) = 0 Then
-                            APU.ResetPSGRegisters()
-                        End If
-                    End If
+                If off >= &HA0 AndAlso off < &HA8 Then
+                    If APU IsNot Nothing Then APU.PushFIFO(off >= &HA4, value, 2)
+                    Return
                 End If
-                If off = &H88 Then If APU IsNot Nothing Then APU.SOUNDBIAS = value
-
-                ' Pulse 1
-                If off = &H60 Then If APU IsNot Nothing Then APU.Pulse1.NR10 = value
-                If off = &H62 AndAlso APU IsNot Nothing Then
-                    APU.Pulse1.NR11 = value
-                    APU.Pulse1.NR12 = (value >> 8)
-                    If (value And &HF800US) = 0 Then APU.Pulse1.Enable = False
-                End If
-                If off = &H64 Then
-                    If APU IsNot Nothing Then
-                        APU.Pulse1.NR13 = value
-                        APU.Pulse1.NR14 = (value >> 8)
-                        If (value And &H8000) <> 0 AndAlso (IO(&H63) And &HF8) <> 0 Then APU.Pulse1.Trigger()
-                    End If
-                End If
-
-                ' Pulse 2
-                If off = &H68 AndAlso APU IsNot Nothing Then
-                    APU.Pulse2.NR11 = value
-                    APU.Pulse2.NR12 = (value >> 8)
-                    If (value And &HF800US) = 0 Then APU.Pulse2.Enable = False
-                End If
-                If off = &H6C Then
-                    If APU IsNot Nothing Then
-                        APU.Pulse2.NR13 = value
-                        APU.Pulse2.NR14 = (value >> 8)
-                        If (value And &H8000) <> 0 AndAlso (IO(&H69) And &HF8) <> 0 Then APU.Pulse2.Trigger()
-                    End If
-                End If
-
-                ' Wave
-                If off = &H70 AndAlso APU IsNot Nothing Then
-                    APU.Wave.NR30 = value
-                    If (value And &H80US) = 0 Then APU.Wave.Enable = False
-                End If
-                If off = &H72 Then If APU IsNot Nothing Then APU.Wave.NR31 = value : APU.Wave.NR32 = (value >> 8)
-                If off = &H74 Then
-                    If APU IsNot Nothing Then
-                        APU.Wave.NR33 = value
-                        APU.Wave.NR34 = (value >> 8)
-                        If (value And &H8000) <> 0 AndAlso (IO(&H70) And &H80) <> 0 Then APU.Wave.Trigger()
-                    End If
-                End If
-
-                ' Noise
-                If off = &H78 AndAlso APU IsNot Nothing Then
-                    APU.Noise.NR41 = value
-                    APU.Noise.NR42 = (value >> 8)
-                    If (value And &HF800US) = 0 Then APU.Noise.Enable = False
-                End If
-                If off = &H7C Then
-                    If APU IsNot Nothing Then
-                        APU.Noise.NR43 = value
-                        APU.Noise.NR44 = (value >> 8)
-                        If (value And &H8000) <> 0 AndAlso (IO(&H79) And &HF8) <> 0 Then APU.Noise.Trigger()
-                    End If
-                End If
-
                 If off >= &H90 AndAlso off <= &H9F Then
                     If APU IsNot Nothing Then
                         APU.Wave.WriteRAM(off - &H90, b0)
@@ -226,6 +219,18 @@ Partial Public Class GBACore
                     Return
                 End If
 
+                If off >= &H60 AndAlso off <= &H89 Then
+                    Dim even = off And Not 1
+                    Dim low = (even = off)
+                    Dim pair = If(low, CUShort(value) Or (CUShort(IO(even + 1)) << 8),
+                                  CUShort(IO(even)) Or (CUShort(value) << 8))
+                    WriteSoundControl(even, pair, low)
+                    Return
+                End If
+                If off >= &HA0 AndAlso off < &HA8 Then
+                    If APU IsNot Nothing Then APU.PushFIFO(off >= &HA4, value, 1)
+                    Return
+                End If
                 If off >= &H90 AndAlso off <= &H9F Then
                     If APU IsNot Nothing Then APU.Wave.WriteRAM(off - &H90, value)
                 End If

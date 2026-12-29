@@ -65,7 +65,8 @@ internal static class TimingChecks
         CheckCartridgeBus(core);
         CheckTransfers(core);
         CheckHle(core);
-        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM, CPU and HLE BIOS checks passed.");
+        CheckAudioVideo(core);
+        Console.WriteLine("Timing, DMA, timer cascade, save state, backup, VRAM, CPU, HLE BIOS, audio and video checks passed.");
         return 0;
     }
 
@@ -194,6 +195,18 @@ internal static class TimingChecks
                 R(0) == src + 9 && R(1) == output + 8, "HLE LZ77 overlap and output width");
         }
 
+        // Literal byte followed by a five-byte run: the halfword crosses a block boundary.
+        byte[] rl = { 0x30, 6, 0, 0, 0, 65, 0x82, 66 };
+        for (int i = 0; i < rl.Length; i++) core.Write8(src + (uint)i, rl[i]);
+        Swi(21, src, 0x06000300);
+        Check(core.Read32(0x06000300) == 0x42424241 && core.Read16(0x06000304) == 0x4242,
+            "HLE VRAM RLE spanning raw and repeated blocks");
+        core.Write32(src, 0x9C);
+        core.Write32(src + 8, 0x04020002); // two bytes of 2-bit indices to 4 bpp
+        core.Write32(src + 12, 0x80000001);
+        Swi(16, src, dst, src + 8);
+        Check(core.Read32(dst) == 0x11113241, "HLE BitUnPack offset including zero");
+
         core.Write16(flags, 5);
         Swi(4, 0, 1);
         Check(!core.IsHalted && core.Read16(flags) == 4 && core.Read16(ie + 8) == 1,
@@ -237,6 +250,95 @@ internal static class TimingChecks
         Swi(5, 0);
         Check(core.IsHalted && core.Read16(flags) == 2 && core.Read16(ie) == 0x18,
             "HLE VBlankIntrWait discards stale VBlank without rewriting IE");
+    }
+
+    private static void CheckAudioVideo(GBACore core)
+    {
+        core.ResetCore();
+        core.SkipBIOS();
+        core.IsRunning = true;
+        var apu = core.APU;
+        core.Write8(0x04000084, 0x80);
+        core.Write8(0x04000068, 0xBF); // length = 1; 50% duty
+        core.Write8(0x04000069, 0xC0);
+        core.Write8(0x0400006C, 0xFF);
+        core.Write8(0x0400006D, 0xC7);
+        Check(apu.Pulse2.GetSample() == 12, "audio register byte pairs");
+        apu.StepAPU(16);
+        Check(apu.Pulse2.GetSample() == -12, "16 master cycles per fastest square step");
+        core.Write8(0x0400006C, 0xE0);
+        apu.StepAPU(32752);
+        Check((core.Read16(0x04000084) & 2) == 0, "PSG length expiration");
+        core.Write16(0x04000070, 0x40);
+        core.Write8(0x04000090, 0xF0);
+        core.Write16(0x04000070, 0xA0);
+        core.Write8(0x04000090, 0x10);
+        core.Write16(0x04000072, 0x2000);
+        core.Write16(0x04000074, 0x87FF);
+        Check(apu.Wave.GetSample() == 7 && core.Read8(0x04000090) == 0x10, "CPU sees inactive wave bank");
+        apu.StepAPU(256);
+        Check(apu.Wave.GetSample() == -7 && core.Read8(0x04000090) == 0xF0, "64-sample bank switch");
+        core.Write8(0x040000A0, 0xFF);
+        core.Write16(0x040000A2, 0x807F);
+        Check(apu.FIFOA.SequenceEqual(new sbyte[] { -1, 127, -128 }), "FIFO byte and halfword writes");
+        core.Write8(0x04000083, 8);
+        Check(apu.FIFOA.Count == 0, "FIFO A reset");
+        core.Write8(0x04000084, 0);
+
+        core.Write32(0x03000000, 0xEAFFFFFE); // B .
+        core.set_R(15, 0x03000000);
+        int Pixel(int x, int y) => core.FramePixels[y * 240 + x] & 0xFFFFFF;
+        void Render()
+        {
+            HardwareChecks.Advance(core, 2);
+            core.RenderFrame();
+        }
+        // Opaque, equal-priority red BG0 over blue BG1, green backdrop.
+        core.Write16(0x05000000, 0x03E0);
+        core.Write16(0x05000002, 0x001F);
+        core.Write16(0x05000004, 0x7C00);
+        for (uint i = 0; i < 32; i += 4)
+        {
+            core.Write32(0x06000020 + i, 0x11111111);
+            core.Write32(0x06000040 + i, 0x22222222);
+            core.Write32(0x06010000 + i, 0x11111111);
+        }
+        for (uint i = 0; i < 2048; i += 4)
+        {
+            core.Write32(0x06004000 + i, 0x00010001);
+            core.Write32(0x06004800 + i, 0x00020002);
+        }
+        core.Write16(0x04000008, 0x0800);
+        core.Write16(0x0400000A, 0x0900);
+        core.Write16(0x04000000, 0x2300);
+        core.Write16(0x04000040, 0xC80A); // WIN0 wraps around the screen
+        core.Write16(0x04000044, 0x00A0);
+        core.Write16(0x04000048, 3);      // no effects inside WIN0
+        core.Write16(0x0400004A, 0x23);
+        core.Write16(0x04000050, 0x0241);
+        core.Write16(0x04000052, 0x0808);
+        Render();
+        Check(Pixel(9,32) == 0xFF0000 && Pixel(200,32) == 0xFF0000 && Pixel(10,32) == 0x7B007B,
+            "window wrap, layer tie and five-bit alpha");
+        core.Write16(0x04000050, 0x2041);
+        Render();
+        Check(Pixel(30,32) == 0xFF0000, "opaque BG1 prevents blending BG0 with backdrop");
+        core.Write16(0x04000050, 0x81);
+        core.Write16(0x04000054, 8);
+        Render();
+        Check(Pixel(30,32) == 0xFF7B7B, "brightness increase");
+        core.Write16(0x04000050, 0xC1);
+        core.Write16(0x04000054, 31);
+        Render();
+        Check(Pixel(30,32) == 0 && Pixel(5,32) == 0xFF0000, "brightness decrease clamped at 16");
+        for (uint i = 8; i < 1024; i += 8) core.Write16(0x07000000+i, 0x0200);
+        core.Write16(0x07000000, 0x0410); // semi-transparent, y=16
+        core.Write16(0x07000002, 16);
+        core.Write16(0x05000202, 0x03E0);
+        core.Write16(0x04000000, 0x1300);
+        core.Write16(0x04000050, 0x0100);
+        Render();
+        Check(Pixel(16,16) == 0x7B7B00 && Pixel(24,16) == 0xFF0000, "semi-transparent OBJ priority");
     }
 
     private static void Check(bool valid, string description)

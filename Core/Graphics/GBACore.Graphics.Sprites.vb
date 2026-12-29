@@ -73,7 +73,7 @@ Partial Public Class GBACore
             If objDisable Then Continue For
 
             Dim objMode = (a0 >> 10) And 3
-            If objMode = 2 Then Continue For ' OBJ Window (da gestire in futuro come maschera ritaglio)
+            If objMode >= 2 Then Continue For ' OBJ Window ha una maschera separata; modo 3 vietato
 
             Dim sprPrio = (a2 >> 10) And 3
 
@@ -87,7 +87,7 @@ Partial Public Class GBACore
             Dim hFlip = Not isAffine AndAlso (a1 And &H1000) <> 0
             Dim vFlip = Not isAffine AndAlso (a1 And &H2000) <> 0
             Dim objMosaic = (a0 And &H1000) <> 0
-            Dim attributes = CByte(sprPrio Or If(objMosaic, 4, 0))
+            Dim attributes = CByte(sprPrio Or If(objMosaic, 4, 0) Or If(objMode = 1, 8, 0))
 
             Dim shape = (a0 >> 14) And 3
             Dim size = (a1 >> 14) And 3
@@ -219,7 +219,10 @@ Partial Public Class GBACore
             For pos = y * 240 To y * 240 + 239
                 Dim color = objPaletteOffset(pos)
                 If color = 0 OrElse (objAttributes(pos) And 3) <> priority Then Continue For
-                If (WinMaskCache(pos) And &H10) <> 0 Then FramePixels(pos) = GBAtoARGB(LineColor(y, color))
+                If (WinMaskCache(pos) And &H10) <> 0 Then
+                    Dim layer = LayerObj Or If((objAttributes(pos) And 8) <> 0, SemiTransparent, 0)
+                    PutLayer(pos, LineColor(y, color), layer)
+                End If
             Next
         Next
     End Sub

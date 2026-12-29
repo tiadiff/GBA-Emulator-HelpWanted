@@ -119,8 +119,12 @@ Partial Public Class GBACore
                     srcA += 8UI : dstA += CUInt(stride * 4)
                 Next
 
+            Case &H10
+                BiosBitUnpack()
             Case &H11, &H12
                 BiosLz77(id = &H12)
+            Case &H14, &H15
+                BiosRunLength(id = &H15)
 
             Case &H1D ' SoundDriverVSync
                 ' An extremely short system call that resets the sound DMA.

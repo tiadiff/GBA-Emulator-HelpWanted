@@ -19,28 +19,30 @@ Partial Public Class GBACore
                 LengthCounter = 0
             End Sub
 
+            Friend Sub ReloadLength()
+                LengthCounter = 64 - (NR41 And &H3F)
+            End Sub
+
+            Private Function Period() As Integer
+                Dim ratio As Integer = NR43 And 7
+                Return If(ratio = 0, 32, 64 * ratio) << ((NR43 >> 4) And 15)
+            End Function
+
             Public Sub Trigger()
                 Enable = True
-                EnvVol = (NR42 >> 12) And &HF
-                EnvTimer = (NR42 >> 8) And 7
+                EnvVol = (NR42 >> 4) And &HF
+                EnvTimer = NR42 And 7
                 If EnvTimer = 0 Then EnvTimer = 8
                 LFSR = &H7FFF
-                LengthCounter = 64 - (NR41 And &H3F)
-                
-                Dim r = NR43 And 7
-                Dim s = (NR43 >> 4) And &HF
-                Dim baseFreq = If(r = 0, 8, r * 16)
-                FreqTimer = baseFreq << s
+                If LengthCounter = 0 Then LengthCounter = 64
+                FreqTimer = Period()
             End Sub
 
             Public Sub StepChannel(cycles As Integer)
                 If Not Enable Then Return
                 FreqTimer -= cycles
                 While FreqTimer <= 0
-                    Dim r = NR43 And 7
-                    Dim s = (NR43 >> 4) And &HF
-                    Dim baseFreq = If(r = 0, 8, r * 16)
-                    FreqTimer += (baseFreq << s)
+                    FreqTimer += Period()
 
                     Dim bit0 = LFSR And 1
                     Dim bit1 = (LFSR >> 1) And 1
@@ -57,12 +59,12 @@ Partial Public Class GBACore
 
             Public Sub ClockEnvelope()
                 If Not Enable Then Return
-                Dim period = (NR42 >> 8) And 7
+                Dim period = NR42 And 7
                 If period = 0 Then Return
                 EnvTimer -= 1
                 If EnvTimer <= 0 Then
                     EnvTimer = period
-                    Dim isUp = (NR42 And &H800) <> 0
+                    Dim isUp = (NR42 And &H8) <> 0
                     If isUp AndAlso EnvVol < 15 Then
                         EnvVol += 1
                     ElseIf Not isUp AndAlso EnvVol > 0 Then
@@ -73,7 +75,7 @@ Partial Public Class GBACore
 
             Public Sub ClockLength()
                 If Not Enable Then Return
-                Dim lengthEnable = (NR44 And &H4000) <> 0
+                Dim lengthEnable = (NR44 And &H40) <> 0
                 If lengthEnable AndAlso LengthCounter > 0 Then
                     LengthCounter -= 1
                     If LengthCounter = 0 Then Enable = False
