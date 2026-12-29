@@ -167,7 +167,31 @@ dotnet run --project HeadlessTest -c Release -- --session C:\GBA\mygame.gba 600 
 
 This example presses Start and A and holds Right for 40 frames. Custom sessions check determinism for up to 300 frames after the checkpoint. They have no reference gameplay or restart image. A battery check is reported as **not exercised** when the game did not write a save. A deterministic result alone does not prove a game is playable.
 
-`--self-test` compares batched HALT against single-clock stepping at timer, sound DMA and LCD boundaries. It also tests interrupted writes, raw save sizes and padding, invalid slots, ROM and firmware mismatch, and a mid-frame restore with changing palette, active sound channels and both DirectSound FIFOs. Raw file tests do not certify EEPROM command emulation.
+`--self-test` compares batched HALT against single-clock stepping at timer, sound DMA and LCD boundaries. It also tests interrupted writes, raw save sizes and padding, invalid slots, ROM and firmware mismatch, and a mid-frame restore with changing palette, active sound channels and both DirectSound FIFOs. The cartridge tests below exercise the EEPROM protocol separately from raw file I/O.
+
+## Cartridge clock and EEPROM
+
+These are **two distinct ROMs**, not 19 new ROMs. The baseline was `c8b1156`. The same original binaries were run on the updated core with HLE and a local BIOS (direct entry, no external firmware distributed).
+
+| Diagnostic | Previous build | New build, each firmware mode |
+| :--- | :--- | :--- |
+| [GBA RTC Test r2](https://github.com/CasualPokePlayer/gba-rtc-test/releases/tag/r2) | “RTC is not present” | Presence check succeeds; all **17 named serial/status tests** display “Passed” |
+| [libsavgba v3.3.0 save detector](https://github.com/laqieer/libsavgba/releases/tag/v3.3.0), 512-byte chip | Displays “Size: 8KB” | Displays **“Size: 512B”**, raw 512-byte save matches |
+| Same detector, 8-KiB chip | Displays “Size: 8KB” | Displays **“Size: 8KB”**, raw 8-KiB save matches |
+
+Download `RtcTestROM.gba` and `detect-save-type.gba` from the two authors' releases and place them together. Nothing is installed next to those ROMs. The runner verifies their revisions, reads all 17 RTC verdicts, and compares the save detector's rendered screen and the entire raw save against the expected contents. For this generic detector, which has no EEPROM signature, the fixture supplies an EEPROM cartridge with an erased battery image of the specified capacity; the running ROM still has to probe the chip using its own code. No ROM patches or score overrides are used.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --cartridge-roms C:\GBA\cart-tests
+dotnet run --project HeadlessTest -c Release -- --cartridge-roms C:\GBA\cart-tests C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --self-test
+```
+
+The external RTC ROM tests the serial interface, **not** the calendar. Separate bus-level checks use a controlled clock for leap day, custom weekday rollover, 12/24-hour readings, invalid dates, time advancing while the emulator is closed and resuming a partially shifted response. A normal play session uses the host clock; only the input replay runner uses an emulated-cycle clock for reproducibility. For EEPROM, the bus checks cover malformed and wrong-width frames, the 4-bit read prefix, the programming busy period, page addressing in both ROM mappings, a fresh save without a seed file, raw byte order and a cold read through DMA3.
+
+Regular play keeps raw battery data and the clock sidecar (`.rtc`) separate; copy both when moving a game. The clock sidecar is tied to the exact ROM. A valid first command selects the EEPROM geometry when no save exists. An existing 512-byte image selects a small chip. An 8-KiB image may come from a previous build that padded a small save: a first 6-bit command selects the small chip without truncating the original file or discarding its tail. Save-state format v2 includes the serial cursor, busy deadline, GPIO pins and clock snapshot. Version 1 and older supported slots still load but cannot supply a peripheral snapshot they never recorded. Keep backups when changing versions.
+
+**Limits:** RTC detection uses the `SIIRTC_V` signature. Alarm, cartridge IRQ and test-mode functions are not emulated. The tests are not a hardware certification or a compatibility score for all games.
 
 ## Implementation references
 

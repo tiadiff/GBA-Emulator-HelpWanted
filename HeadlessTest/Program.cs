@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--cartridge-roms", ..]) return CartridgeChecks.RunRoms(args);
 if (args is ["--self-test"]) return TimingChecks.Run();
 if (args is ["--session" or "--sessions", ..]) return SessionChecks.Run(args);
 if (args is ["--hardware" or "--av", ..]) return HardwareChecks.Run(args);
@@ -19,6 +20,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       HeadlessTest <--hardware|--av> <ROM directory or zip> [16 KiB BIOS]");
     Console.Error.WriteLine("       " + SessionChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --sessions <homebrew ROM directory>");
+    Console.Error.WriteLine("       HeadlessTest --cartridge-roms <directory> [16 KiB BIOS]");
     Console.Error.WriteLine("       HeadlessTest --self-test");
     return 2;
 }

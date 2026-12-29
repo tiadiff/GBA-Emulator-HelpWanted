@@ -123,74 +123,6 @@ Partial Public Class GBACore
         Dim isSoundDMA = (ch = 1 OrElse ch = 2) AndAlso ((ctrl >> 12) And 3) = 3
         Dim transferCount = If(isSoundDMA, 4, DMACurrentCount(ch))
 
-        If ch = 3 AndAlso CartBackupType = BackupMediaType.EEPROM Then
-            If (dst >> 24) = &HD Then
-                ' DMA to EEPROM (Command)
-                Dim addrBits = If(transferCount <= 10 OrElse (transferCount > 17 AndAlso transferCount <= 74), 6, 14)
-                Dim stream(transferCount - 1) As Byte
-                Dim s = src
-                For i As Integer = 0 To transferCount - 1
-                    Dim writeClocks = BeginDmaTransfer(ch, s, dst, False, i = 0, i <> 0, i <> 0)
-                    stream(i) = CByte(Read16(s) And 1)
-                    AdvanceHardware(writeClocks)
-                    s += 2
-                Next
-                If transferCount >= 2 AndAlso stream(0) = 1 AndAlso stream(1) = 1 Then
-                    ' Read Request
-                    Dim addr = 0
-                    For i As Integer = 0 To addrBits - 1
-                        addr = (addr << 1) Or stream(2 + i)
-                    Next
-                    EEPROMAddress = addr * 8
-                ElseIf transferCount >= 2 AndAlso stream(0) = 1 AndAlso stream(1) = 0 Then
-                    ' Write Request
-                    Dim addr = 0
-                    For i As Integer = 0 To addrBits - 1
-                        addr = (addr << 1) Or stream(2 + i)
-                    Next
-                    Dim data(7) As Byte
-                    For b As Integer = 0 To 7
-                        Dim bval = 0
-                        For i As Integer = 0 To 7
-                            bval = (bval << 1) Or stream(2 + addrBits + (b * 8) + i)
-                        Next
-                        data(b) = CByte(bval And &HFF)
-                    Next
-                    Array.Copy(data, 0, EEPROMData, addr * 8, 8)
-                    BatteryModified = True
-                End If
-                Dim clr2 = CUShort(ctrl And &H7FFF)
-                IO(base + 10) = CByte(clr2 And &HFF) : IO(base + 11) = CByte((clr2 >> 8) And &HFF)
-                If (ctrl And &H4000) <> 0 Then
-                    RequestInterrupt(1 << (8 + ch), masterClock)
-                End If
-                Return
-            ElseIf (src >> 24) = &HD Then
-                ' DMA from EEPROM (Read Data)
-                Dim stream(67) As Byte
-                For i As Integer = 0 To 3 : stream(i) = 0 : Next
-                For b As Integer = 0 To 7
-                    Dim bval = EEPROMData(EEPROMAddress + b)
-                    For i As Integer = 0 To 7
-                        stream(4 + (b * 8) + i) = CByte((bval >> (7 - i)) And 1)
-                    Next
-                Next
-                Dim d = dst
-                For i As Integer = 0 To transferCount - 1
-                    Dim writeClocks = BeginDmaTransfer(ch, src, d, False, i = 0, i <> 0, i <> 0)
-                    AdvanceHardware(writeClocks)
-                    Write16(d, If(i < 68, stream(i), CByte(0)))
-                    d += 2
-                Next
-                Dim clr2 = CUShort(ctrl And &H7FFF)
-                IO(base + 10) = CByte(clr2 And &HFF) : IO(base + 11) = CByte((clr2 >> 8) And &HFF)
-                If (ctrl And &H4000) <> 0 Then
-                    RequestInterrupt(1 << (8 + ch), masterClock)
-                End If
-                Return
-            End If
-        End If
-
         Dim is32 = (ctrl And &H400) <> 0
         Dim dstM = (ctrl And &H60) >> 5
         Dim srcM = (ctrl And &H180) >> 7
@@ -200,6 +132,12 @@ Partial Public Class GBACore
             is32 = True
         End If
 
+        ' Un comando EEPROM è incorniciato da un singolo DMA3 a 16 bit. I bit
+        ' viaggiano sul bus normale (indirizzamento, latch, IRQ e tempi inclusi).
+        Dim serialBits As Byte() = Nothing
+        If ch = 3 AndAlso Not is32 AndAlso IsEepromPort(dst) AndAlso EepromCommandLength(transferCount) Then
+            serialBits = New Byte(transferCount - 1) {}
+        End If
         Dim nextRom As UInteger = 0
         Dim stepSz = If(is32, 4UI, 2UI)
         ' A differenza di LDR, il DMA allinea gli indirizzi senza ruotare il dato.
@@ -216,6 +154,10 @@ Partial Public Class GBACore
                     DMALatch(ch) = Read32(readAddr)
                 Else
                     Dim half As UInteger = Read16(readAddr)
+                    ' LDRH può interrogare Ready; solo DMA3 tiene selezionato il chip
+                    ' per consumare i bit della risposta seriale.
+                    If ch = 3 AndAlso (readAddr >> 24) = &HD AndAlso IsEepromPort(readAddr) AndAlso
+                        eepromCursor < 68 Then eepromCursor += 1
                     DMALatch(ch) = half Or (half << 16)
                 End If
             End If
@@ -223,7 +165,15 @@ Partial Public Class GBACore
             If is32 Then
                 Write32(writeAddr, DMALatch(ch))
             Else
-                Write16(writeAddr, CUShort(DMALatch(ch) >> CInt((dst And 2UI) * 8UI)))
+                Dim value = CUShort(DMALatch(ch) >> CInt((dst And 2UI) * 8UI))
+                Write16(writeAddr, value)
+                If serialBits IsNot Nothing Then
+                    If IsEepromPort(writeAddr) Then
+                        serialBits(i) = CByte(value And 1US)
+                    Else
+                        serialBits = Nothing
+                    End If
+                End If
             End If
             Select Case srcM
                 Case 0 : src += stepSz
@@ -236,6 +186,7 @@ Partial Public Class GBACore
             End Select
         Next
 
+        If serialBits IsNot Nothing Then AcceptEepromCommand(serialBits)
         DMASrc(ch) = src
         DMADst(ch) = dst
 

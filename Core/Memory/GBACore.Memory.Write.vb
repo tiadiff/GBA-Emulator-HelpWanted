@@ -26,6 +26,10 @@ Partial Public Class GBACore
                 Dim a = VideoAddress(address)
                 If a < 0 Then Return
                 VRAM(a) = b0 : VRAM(a + 1) = b1 : VRAM(a + 2) = b2 : VRAM(a + 3) = b3
+            Case &H8, &HA, &HC
+                Dim offset = CInt(address And &H1FFFFFFUI)
+                WriteGpio(offset, CUShort(value And &HFFFFUI))
+                WriteGpio(offset + 2, CUShort(value >> 16))
             Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1 : OAM(a + 2) = b2 : OAM(a + 3) = b3
         End Select
     End Sub
@@ -171,6 +175,8 @@ Partial Public Class GBACore
                 Dim a = VideoAddress(address)
                 If a < 0 Then Return
                 VRAM(a) = b0 : VRAM(a + 1) = b1
+            Case &H8, &HA, &HC
+                WriteGpio(CInt(address And &H1FFFFFFUI), value)
             Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1
         End Select
     End Sub

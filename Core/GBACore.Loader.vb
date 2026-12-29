@@ -50,6 +50,8 @@ Partial Public Class GBACore
         If File.Exists(path) Then
             Dim bytes = ReadBounded(path, ROM.Length)
             ResetCore()
+            cartridgeBytes = bytes.Length
+            rtc.Present = bytes.AsSpan().IndexOf(RtcMarker.AsSpan()) >= 0
             cartridgeId = System.Security.Cryptography.SHA256.HashData(bytes)
             ' Oltre la ROM il bus Game Pak restituisce i 16 bit bassi dell'indirizzo in halfword.
             For offset As Integer = bytes.Length And Not 1 To ROM.Length - 2 Step 2
@@ -130,7 +132,13 @@ Partial Public Class GBACore
 
     Public Sub ResetCore()
         Array.Fill(SRAM, CByte(&HFF))
-        Array.Clear(EEPROMData, 0, EEPROMData.Length)
+        Array.Fill(EEPROMData, CByte(&HFF))
+        cartridgeBytes = 0
+        eepromSize = 0
+        eepromUnprobedImage = False
+        eepromCursor = 68
+        eepromReadyAt = 0
+        rtc = New CartridgeRtc()
         Array.Fill(FlashData, CByte(&HFF))
         EEPROMAddress = 0
         FlashState = 0

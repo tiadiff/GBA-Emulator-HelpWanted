@@ -144,7 +144,7 @@ internal static class HardwareChecks
             "D4DA1082FB46FA64BE340F91577A029CDCD92464D4F9E5E9A32B452C3530826D";
     }
 
-    private static string ConsoleText(GBACore core)
+    internal static string ConsoleText(GBACore core)
     {
         // libgba console uses ASCII tile numbers. Inspect BG0's map without driving the bus.
         uint map = 0x06000000u + (((uint)core.Peek16(0x04000008) >> 8) & 31u) * 2048u;

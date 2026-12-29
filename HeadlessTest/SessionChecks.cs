@@ -15,6 +15,22 @@ internal static class SessionChecks
     private const double FrameMs = 1000.0 * 280896 / 16777216;
     private sealed record Frame(long Cycles, uint PC, byte[] Pixels, byte[] Audio);
 
+    // Real games use the system clock. An input replay needs the same clock at the
+    // same emulated cycle on BOTH cores, regardless of host speed or pauses.
+    private sealed class ReplayClock(GBACore core) : TimeProvider
+    {
+        private const long Frequency = 16777216;
+        private static readonly DateTimeOffset Epoch = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow()
+        {
+            long cycles = core.TotalCycles;
+            long ticks = cycles / Frequency * TimeSpan.TicksPerSecond +
+                cycles % Frequency * TimeSpan.TicksPerSecond / Frequency;
+            return Epoch.AddTicks(ticks);
+        }
+    }
+
     // Only inputs and regression fingerprints are embedded, never game or save data.
     private sealed record Trace(string Title, string Source, string FileName, string RomSha256,
         int Frames, int Checkpoint, string[] Inputs, string FinalScreenSha256, string BatterySha256,
@@ -73,6 +89,7 @@ internal static class SessionChecks
         {
             var core = new GBACore();
             core.APU = new GBACore.GBA_APU(core, playAudio: false);
+            core.ClockSource = new ReplayClock(core);
             core.LoadTestROM(path, bios);
             return core;
         }
@@ -205,6 +222,12 @@ internal static class SessionChecks
         core.SaveBattery(path);
         var fresh = boot();
         fresh.LoadBattery(path);
+        if (core.HasRtc && !File.Exists(path))
+        {
+            bool rtcOnly = File.Exists(Path.ChangeExtension(path, ".rtc"));
+            Console.WriteLine($"RTC sidecar on a fresh boot: {(rtcOnly ? "loaded" : "missing")} (no raw backup)");
+            return trace == null && rtcOnly;
+        }
         ReadOnlySpan<byte> original = Backup(core);
         bool ok = !original.IsEmpty && original.SequenceEqual(File.ReadAllBytes(path)) &&
             original.SequenceEqual(Backup(fresh));
@@ -224,7 +247,7 @@ internal static class SessionChecks
     private static ReadOnlySpan<byte> Backup(GBACore core) => core.CartBackupType switch
     {
         GBACore.BackupMediaType.SRAM => core.SRAM,
-        GBACore.BackupMediaType.EEPROM => core.EEPROMData,
+        GBACore.BackupMediaType.EEPROM => core.EEPROMData.AsSpan(0, core.EepromCapacity),
         GBACore.BackupMediaType.FLASH or GBACore.BackupMediaType.FLASH512 => core.FlashData.AsSpan(0, 65536),
         GBACore.BackupMediaType.FLASH1M => core.FlashData,
         _ => default

@@ -58,9 +58,16 @@ Partial Public Class GBACore
             Case &H7 : Dim a = CInt(baseAddr And &H3FF) : val = CUInt(OAM(a)) Or (CUInt(OAM(a + 1)) << 8) Or (CUInt(OAM(a + 2)) << 16) Or (CUInt(OAM(a + 3)) << 24)
             Case &H8, &H9, &HA, &HB, &HC
                 Dim a = CInt(baseAddr And &H1FFFFFF)
-                If a < ROM.Length - 3 Then val = CUInt(ROM(a)) Or (CUInt(ROM(a + 1)) << 8) Or (CUInt(ROM(a + 2)) << 16) Or (CUInt(ROM(a + 3)) << 24)
+                If rtc.Readable AndAlso a >= &HC4 AndAlso a <= &HC8 Then
+                    val = CUInt(InternalRead16(baseAddr)) Or (CUInt(InternalRead16(baseAddr + 2UI)) << 16)
+                ElseIf a < ROM.Length - 3 Then
+                    val = BitConverter.ToUInt32(ROM, a)
+                End If
             Case &HD
-                If CartBackupType = BackupMediaType.EEPROM Then Return 1
+                If IsEepromPort(baseAddr) Then
+                    Dim bit As UInteger = EepromOutput()
+                    Return bit Or (bit << 16)
+                End If
                 Dim a = CInt(baseAddr And &H1FFFFFF)
                 If a < ROM.Length - 3 Then val = CUInt(ROM(a)) Or (CUInt(ROM(a + 1)) << 8) Or (CUInt(ROM(a + 2)) << 16) Or (CUInt(ROM(a + 3)) << 24)
             Case &HE, &HF
@@ -191,9 +198,10 @@ Partial Public Class GBACore
             Case &H7 : Dim a = CInt(address And &H3FF) : Return CUShort(OAM(a) Or (CUShort(OAM(a + 1)) << 8))
             Case &H8, &H9, &HA, &HB, &HC
                 Dim a = CInt(address And &H1FFFFFF)
+                If rtc.Readable AndAlso a >= &HC4 AndAlso a <= &HC8 Then Return rtc.Read(a)
                 If a < ROM.Length - 1 Then Return CUShort(ROM(a) Or (CUShort(ROM(a + 1)) << 8))
             Case &HD
-                If CartBackupType = BackupMediaType.EEPROM Then Return 1
+                If IsEepromPort(address) Then Return EepromOutput()
                 Dim a = CInt(address And &H1FFFFFF)
                 If a < ROM.Length - 1 Then Return CUShort(ROM(a) Or (CUShort(ROM(a + 1)) << 8))
         End Select
@@ -230,9 +238,10 @@ Partial Public Class GBACore
             Case &H7 : Return OAM(CInt(address And &H3FF))
             Case &H8, &H9, &HA, &HB, &HC
                 Dim a = CInt(address And &H1FFFFFF)
+                If rtc.Readable AndAlso a >= &HC4 AndAlso a <= &HC9 Then Return CByte(rtc.Read(a And Not 1) >> ((a And 1) * 8))
                 If a < ROM.Length Then Return ROM(a)
             Case &HD
-                If CartBackupType = BackupMediaType.EEPROM Then Return 1
+                If IsEepromPort(address) Then Return If((address And 1) = 0, CByte(EepromOutput()), CByte(0))
                 Dim a = CInt(address And &H1FFFFFF)
                 If a < ROM.Length Then Return ROM(a)
             Case &HE, &HF

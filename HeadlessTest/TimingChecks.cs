@@ -68,6 +68,7 @@ internal static class TimingChecks
         CheckAudioVideo(core);
         CheckHalt(core);
         CheckPersistence(core);
+        CartridgeChecks.CheckBus();
         Console.WriteLine("Timing, HALT, DMA, timer cascade, save state, backup, VRAM, CPU, HLE BIOS, audio and video checks passed.");
         return 0;
     }

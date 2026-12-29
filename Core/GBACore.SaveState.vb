@@ -22,7 +22,19 @@ Partial Public Class GBACore
                 stream.Write(bytes, 0, bytes.Length)
                 stream.Flush(True)
             End Using
-            File.Move(temporary, target, overwrite:=True)
+            ' Windows può negare brevemente la sostituzione anche dopo Flush e Close.
+            ' Ritentare solo il rename dello stesso file già sincronizzato: mai
+            ' eliminare il salvataggio esistente, neppure in caso di lock persistente.
+            For attempt = 0 To 4
+                Try
+                    File.Move(temporary, target, overwrite:=True)
+                    Exit For
+                Catch ex As Exception When attempt < 4 AndAlso
+                    (TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException) AndAlso
+                    ((ex.HResult And &HFFFF) = 5 OrElse (ex.HResult And &HFFFF) = 32 OrElse (ex.HResult And &HFFFF) = 33)
+                    Threading.Thread.Sleep(10 << attempt)
+                End Try
+            Next
             created = False
         Finally
             If created Then File.Delete(temporary)
@@ -59,50 +71,74 @@ Partial Public Class GBACore
 
     Private Function BatteryLength(data As Byte()) As Integer
         If CartBackupType = BackupMediaType.FLASH OrElse CartBackupType = BackupMediaType.FLASH512 Then Return 65536
+        If CartBackupType = BackupMediaType.EEPROM AndAlso eepromSize <> 0 Then Return eepromSize
         Return data.Length
+    End Function
+
+    Private Shared Function OptionalBattery(path As String, limit As Integer) As Byte()
+        Try
+            Return ReadBounded(path, limit)
+        Catch ex As FileNotFoundException
+            Return Nothing ' Prima partita.
+        End Try
     End Function
 
     Public Sub LoadBattery(savPath As String)
         Dim target = BatteryData()
-        If target Is Nothing Then Return
-        Dim bytes As Byte()
-        Try
-            bytes = ReadBounded(savPath, FlashData.Length)
-        Catch ex As FileNotFoundException
-            Return ' Prima partita, nessun salvataggio.
-        End Try
-        Dim size = BatteryLength(target)
-        Dim shortEeprom = CartBackupType = BackupMediaType.EEPROM AndAlso bytes.Length = 512
-        Dim padded = size >= SRAM.Length AndAlso size < bytes.Length AndAlso
-                     (bytes.Length = 65536 OrElse bytes.Length = 131072)
-        If bytes.Length <> size AndAlso Not shortEeprom AndAlso Not padded Then
-            Throw New InvalidDataException($"Dimensione del salvataggio non compatibile con {CartBackupType}.")
+        Dim bytes = If(target Is Nothing, Nothing, OptionalBattery(savPath, FlashData.Length))
+        Dim size As Integer = 0
+        If bytes IsNot Nothing Then
+            size = BatteryLength(target)
+            If CartBackupType = BackupMediaType.EEPROM AndAlso eepromSize = 0 AndAlso
+                (bytes.Length = 512 OrElse bytes.Length = 8192) Then size = bytes.Length
+            Dim padded = size >= SRAM.Length AndAlso size < bytes.Length AndAlso
+                         (bytes.Length = 65536 OrElse bytes.Length = 131072)
+            If bytes.Length <> size AndAlso Not padded Then
+                Throw New InvalidDataException($"Dimensione del salvataggio non compatibile con {CartBackupType}.")
+            End If
         End If
-        If shortEeprom Then Array.Clear(target)
-        Array.Copy(bytes, target, Math.Min(bytes.Length, size))
-        batteryTemplate = If(bytes.Length = size, Nothing, bytes)
+        If rtc.Present Then
+            Dim sidecar = OptionalBattery(Path.ChangeExtension(savPath, ".rtc"), 128)
+            If sidecar IsNot Nothing Then
+                Using reader As New BinaryReader(New MemoryStream(sidecar, writable:=False))
+                    rtc.Battery(New StateStream(reader), cartridgeId)
+                End Using
+            End If
+        End If
+        If bytes IsNot Nothing Then
+            If CartBackupType = BackupMediaType.EEPROM Then
+                eepromUnprobedImage = eepromSize = 0 AndAlso size = 8192
+                eepromSize = size
+            End If
+            Array.Copy(bytes, target, size)
+            batteryTemplate = If(bytes.Length > size OrElse eepromUnprobedImage, bytes, Nothing)
+        End If
         BatteryModified = False
     End Sub
 
     Public Sub SaveBattery(savPath As String)
         Dim data = BatteryData()
-        If data Is Nothing Then Return
-        Dim size = BatteryLength(data)
-        Dim bytes As Byte()
-        If batteryTemplate IsNot Nothing AndAlso batteryTemplate.Length > size Then
-            bytes = DirectCast(batteryTemplate.Clone(), Byte())
-        Else
-            If CartBackupType = BackupMediaType.EEPROM AndAlso batteryTemplate IsNot Nothing AndAlso
-                batteryTemplate.Length = 512 AndAlso Not data.Skip(512).Any(Function(b) b <> 0) Then size = 512
-            bytes = New Byte(size - 1) {}
+        If data IsNot Nothing AndAlso (CartBackupType <> BackupMediaType.EEPROM OrElse eepromSize <> 0) Then
+            Dim size = BatteryLength(data)
+            Dim bytes = If(batteryTemplate IsNot Nothing AndAlso batteryTemplate.Length > size,
+                           DirectCast(batteryTemplate.Clone(), Byte()), New Byte(size - 1) {})
+            Array.Copy(data, bytes, size)
+            WriteAtomic(savPath, bytes)
         End If
-        Array.Copy(data, bytes, size)
-        WriteAtomic(savPath, bytes)
+        If rtc.Present AndAlso rtc.Dirty Then
+            Using buffer As New MemoryStream()
+                Using writer As New BinaryWriter(buffer)
+                    rtc.Battery(New StateStream(writer), cartridgeId)
+                    WriteAtomic(Path.ChangeExtension(savPath, ".rtc"), buffer.ToArray())
+                End Using
+            End Using
+            rtc.Dirty = False
+        End If
         BatteryModified = False
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
-    Private Const SlotVersion As Integer = 1
+    Private Const SlotVersion As Integer = 2
     Private Const DigestSize As Integer = 32
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
     Private Const HleStateV1 As UInteger = &H31454C48UI ' HLE1
@@ -145,9 +181,11 @@ Partial Public Class GBACore
 
         Using stream As New MemoryStream(bytes, 0, size, writable:=False)
             Using reader As New BinaryReader(stream)
+                Dim version As Integer = 0
                 If Not legacy Then
                     stream.Position = SlotMagic.Length
-                    If reader.ReadInt32() <> SlotVersion Then Throw New InvalidDataException("Versione dello stato non supportata.")
+                    version = reader.ReadInt32()
+                    If version < 1 OrElse version > SlotVersion Then Throw New InvalidDataException("Versione dello stato non supportata.")
                     If Not reader.ReadBytes(DigestSize).SequenceEqual(cartridgeId) Then
                         Throw New InvalidDataException("Lo stato appartiene a un'altra ROM.")
                     End If
@@ -159,13 +197,20 @@ Partial Public Class GBACore
                 ' slot senza checksum è troncato a metà della RAM o di una periferica.
                 Dim start = stream.Position
                 Dim staging As New GBACore(Array.Empty(Of Byte)())
+                staging.rtc.Present = rtc.Present
+                staging.ClockSource = ClockSource
+                staging.eepromSize = eepromSize
                 staging.APU = New GBA_APU(staging, playAudio:=False)
-                staging.TransferState(New StateStream(reader), legacy)
+                staging.TransferState(New StateStream(reader), legacy, version)
                 If stream.Position <> stream.Length Then Throw New InvalidDataException("Dati imprevisti nello stato.")
                 If staging.CartBackupType <> CartBackupType Then Throw New InvalidDataException("Tipo di backup non compatibile.")
+                If version >= 2 AndAlso eepromSize <> 0 AndAlso staging.eepromSize <> 0 AndAlso
+                    staging.eepromSize <> eepromSize AndAlso Not eepromUnprobedImage Then
+                    Throw New InvalidDataException("Capacità EEPROM dello stato non compatibile.")
+                End If
                 stream.Position = start
                 If APU Is Nothing Then APU = New GBA_APU(Me, playAudio:=False)
-                TransferState(New StateStream(reader), legacy)
+                TransferState(New StateStream(reader), legacy, version)
             End Using
         End Using
         ' Un rewind dello slot non deve riscrivere automaticamente il salvataggio della cartuccia.
@@ -178,7 +223,7 @@ Partial Public Class GBACore
 
     ' Conserva l'ordine del formato storico fino a IsHalted. Le versioni successive
     ' hanno aggiunto i latch del bus, il clock e la continuazione delle SWI.
-    Private Sub TransferState(state As StateStream, legacy As Boolean)
+    Private Sub TransferState(state As StateStream, legacy As Boolean, Optional version As Integer = SlotVersion)
         For Each data As Array In {WRAM, IRAM, PaletteRAM, VRAM, OAM, IO, SRAM, EEPROMData, FlashData}
             state.Block(data)
         Next
@@ -222,6 +267,12 @@ Partial Public Class GBACore
             state.Field(biosLatch)
             state.Block(DMALatch)
         End If
+        If version < 2 Then
+            eepromCursor = 68
+            eepromReadyAt = 0
+            EEPROMAddress = EEPROMAddress And &H1FF8
+            rtc.ResetPorts()
+        End If
         TransferClock(state, legacy)
         If legacy Then
             ' Non esiste una fase audio nei vecchi slot. Ricostruire almeno il
@@ -237,6 +288,7 @@ Partial Public Class GBACore
         TransferHleCalls(state)
         APU.TransferState(state)
         TransferDisplay(state)
+        If version >= 2 Then TransferCartridge(state)
     End Sub
 
     Private Sub TransferClock(state As StateStream, legacy As Boolean)

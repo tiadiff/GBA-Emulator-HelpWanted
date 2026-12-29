@@ -39,6 +39,10 @@ Both runs used a fresh instance per ROM or test group. Nine more visual or measu
 
 The same tests caught a save-state bug that a screenshot would miss: after a reload, the picture matched but the sound did not. Replaying 300 frames per game now matches **all 1,200 frames** for audio, pixels, clock and program counter. These checks use `--sessions` in the source build and are separate from the hardware scores.
 
+## Cartridge clock and EEPROM
+
+Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
+
 ## What works
 
 - **Processor:** ARM7TDMI, ARM and Thumb instructions, pipeline refills and operand-dependent multiply timing.
@@ -46,7 +50,8 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 - **Graphics:** tiled, affine and bitmap backgrounds, sprites, windows, alpha blending and brightness.
 - **Sound:** two pulse channels, wave RAM, noise, DirectSound FIFOs, stereo routing and selectable PWM resolution. Each channel can be muted.
 - **BIOS:** optional. Without a BIOS file its functions are emulated.
-- **Saves:** raw SRAM, Flash and EEPROM files, plus nine slots with audio, video and timing state.
+- **Saves:** raw SRAM, Flash and serial EEPROM (512 bytes or 8 KiB). Nine slots restore audio, video, timing and pending cartridge reads.
+- **Clock:** cartridges carrying the `SIIRTC_V` signature expose a running calendar via GPIO. Game-set clock settings persist separately from backup memory.
 - **Comfort:** drag and drop, recent games, window from 1x to 4x, fast-forward, configurable keys.
 - **Debugging:** disassembler, memory, I/O registers, tiles, tilemaps, sprites, blending, sound channels and an oscilloscope, each in its own window.
 
@@ -59,7 +64,7 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 | Timing | More hardware comparisons for bus contention, prefetch and interrupts |
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
 | Graphics | Borders of the object window and some blending cases |
-| Clock | The real-time clock of the cartridges, used by games such as Pokémon Ruby and Sapphire |
+| Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
 | Input | Broader controller support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
 
