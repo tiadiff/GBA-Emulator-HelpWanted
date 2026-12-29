@@ -43,10 +43,10 @@ The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emul
 On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
 
 ```powershell
-.\scripts\Test-PublicRoms.ps1
+.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom
 ```
 
-To check the Windows download instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The `-IncludeCodecRom` switch also runs the original BIOS data diagnostic described below. Omit that switch for the earlier HLE/RTC download, which predates the diagnostic. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -206,6 +206,32 @@ The external RTC ROM tests the serial interface, **not** the calendar. Separate 
 Regular play keeps raw battery data and the clock sidecar (`.rtc`) separate; copy both when moving a game. The clock sidecar is tied to the exact ROM. A valid first command selects the EEPROM geometry when no save exists. An existing 512-byte image selects a small chip. An 8-KiB image may come from a previous build that padded a small save: a first 6-bit command selects the small chip without truncating the original file or discarding its tail. Save-state format v2 includes the serial cursor, busy deadline, GPIO pins and clock snapshot. Version 1 and older supported slots still load but cannot supply a peripheral snapshot they never recorded. Keep backups when changing versions.
 
 **Limits:** RTC detection uses the `SIIRTC_V` signature. Alarm, cartridge IRQ and test-mode functions are not emulated. The tests are not a hardware certification or a compatibility score for all games.
+
+## BIOS data decoding
+
+New in the source build **after `vb-gba-hle-rtc`**. SWI 13h decodes 4- or 8-bit Huffman symbols from a prefix tree into word writes. SWIs 16h, 17h and 18h reconstruct differential data with byte writes, paired byte-to-halfword writes, or native halfword writes. These BIOS calls are distinct from the mGBA scored groups.
+
+| Same original diagnostic, direct entry | `vb-gba-hle-rtc` release, HLE | Updated HLE | Local 16-KiB BIOS |
+| :--- | ---: | ---: | ---: |
+| Huffman 4-bit | 0/8 | 8/8 | 8/8 |
+| Huffman 8-bit | 0/8 | 8/8 | 8/8 |
+| Diff8, byte writes | 0/8 | 8/8 | 8/8 |
+| Diff8, paired writes | 0/8 | 8/8 | 8/8 |
+| Diff16, halfword writes | 0/8 | 8/8 | 8/8 |
+
+![Original diagnostic running in the Windows emulator before and after adding the four BIOS services](images/vb-gba-bios-codecs.png)
+
+The guest issues real ARM and Thumb SWIs and checks its own guarded destination buffer. Independently, the host reads that memory at the SWI return, **before** the guest comparison. Inputs include three prefix trees, symbols spanning 32-bit input words, wraparound deltas, work RAM and VRAM destinations, and sources in ROM, internal RAM and external RAM. Padded tails have room for the BIOS's natural write width: Huffman finishes the output word; Diff16 finishes the halfword; the byte-to-halfword filter consumes but does not store an unpaired final byte. Both guard regions must remain unchanged. The table counts **40 distinct fixtures**, not games or separate ROMs.
+
+With an optional local BIOS the runner compares all 16 caller-visible registers and CPSR at return. In both tested WS0 configurations all 40 snapshots matched. At default `WAITCNT=0000`, 35/40 call durations matched exactly (largest difference: 3 emulated CPU clocks); at `0018`, 39/40 matched (largest difference: 1 clock). These are instruction-boundary comparisons with firmware running on the same emulator, **not physical-hardware measurements** or a claim of cycle-exact behavior under contention. Timing differences are reported separately from functional results.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --bios-codecs
+dotnet run --project HeadlessTest -c Release -- --bios-codecs C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --write-codec-rom C:\GBA\bios-codecs.gba
+```
+
+The optional export creates a **new** file and refuses to overwrite an existing one. The small MIT-licensed ROM, including its font and guest ARM/Thumb code, is generated from [fixture definitions](../HeadlessTest/BiosCodecChecks.cs) and the [guest program](../HeadlessTest/BiosCodecRom.cs). This revision generates 14,768 bytes with SHA-256 `e16c8afc25240ad32c87089801a7e8c162485699890f1b3e5e1349b7859e4b67`. No proprietary logo or BIOS is embedded; select **direct ROM boot** to run it. Use the `--test-rom` option in the Windows GUI. A `P` or `F` is the guest's verdict for one fixture. The local BIOS itself is never uploaded or needed by CI. Format references: [GBATEK BIOS decompression functions](https://problemkaputt.de/gbatek-bios-decompression-functions.htm) and the [GBA BIOS Reference](https://retrointernals.github.io/gba-bios-reference/swi_13_huffuncomp/).
 
 ## Implementation references
 

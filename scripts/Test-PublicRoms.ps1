@@ -1,7 +1,7 @@
 # Run from any directory on Windows with the .NET 8 SDK. With -Runner, validate
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
-param([string]$Runner)
+param([string]$Runner, [switch]$IncludeCodecRom)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -39,6 +39,10 @@ try {
         $Runner = Join-Path $out 'HeadlessTest.exe'
     }
     Invoke-Check -Arguments @('--self-test')
+    if ($IncludeCodecRom) {
+        # This diagnostic is built by the runner; no external ROM or BIOS is needed.
+        Invoke-Check -Arguments @('--bios-codecs') -RequiredLines @('BIOS codec fixtures: 40/40 (HLE; guarded output)')
+    }
 
     # Exact, author-published inputs. Never use a moving "latest" ROM.
     Get-VerifiedInput 'https://s3.amazonaws.com/mgba/tests/suite-v0-r83.zip' `
@@ -79,6 +83,10 @@ try {
 
 No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by this job.
 '@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        if ($IncludeCodecRom) {
+            'Original BIOS data ROM: **40/40** guarded Huffman and differential-filter fixtures (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
     }
 } finally {
     Pop-Location

@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## New on main: BIOS data decoding
+
+The source build now decodes 4- and 8-bit Huffman assets and applies all three GBA differential filters without a BIOS file. Our [original diagnostic cartridge](docs/test-results.md#bios-data-decoding) checks the decoded memory and the untouched bytes on either side. The same 40 cases pass under HLE and with a local BIOS; the earlier HLE/RTC release passed none of them without a BIOS. These are separate from the mGBA score. You can generate the diagnostic and run it in another emulator.
+
 ## What works
 
 - **Processor:** ARM7TDMI, ARM and Thumb instructions, pipeline refills and operand-dependent multiply timing.

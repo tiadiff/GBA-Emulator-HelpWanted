@@ -123,8 +123,12 @@ Partial Public Class GBACore
                 BiosBitUnpack()
             Case &H11, &H12
                 BiosLz77(id = &H12)
+            Case &H13
+                BiosHuffman()
             Case &H14, &H15
                 BiosRunLength(id = &H15)
+            Case &H16, &H17, &H18
+                BiosDiffFilter(id)
 
             Case &H1D ' SoundDriverVSync
                 ' An extremely short system call that resets the sound DMA.
