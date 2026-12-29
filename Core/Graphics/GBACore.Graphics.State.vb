@@ -34,6 +34,7 @@ Partial Public Class GBACore
     End Sub
 
     Private Sub ResetLineCaches()
+        ResetWindowRaster()
         LatchSprites(0)
         Array.Clear(swapGreen)
         For y = 0 To 159

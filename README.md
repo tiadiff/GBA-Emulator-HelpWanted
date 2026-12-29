@@ -44,6 +44,12 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Raster windows: edges can move while a line is being drawn
+
+The [Raster Window preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-raster-preview) adds clocked WIN0/WIN1 edges and live layer/effect masks. In the original **Window Loom** demo, a real guest store widens the open window before the beam reaches its old right edge. All three capture checkpoints match an independent pixel sampler and NanoBoyAdvance 1.8.3, up from one match on the previous VB-GBA build. [Test protocol, save-state compatibility and limits](docs/test-results.md#mid-scanline-window-edges).
+
+[![Window Loom in the Windows emulator before and after raster-window support](docs/images/vb-gba-window-loom.png)](docs/test-results.md#mid-scanline-window-edges)
+
 ## Sprite cutoffs on a busy scanline
 
 The source build now draws the part of the last sprite for which the GBA could fetch pixels, instead of dropping the whole object and allowing a smaller one to jump the queue. In [GValiente's Max Sprites test and the scanline report](docs/test-results.md#sprite-fetch-limit), the reserved-slot frame matches the published comparison and releasing the 92 slots changes the image as intended. The original 18-workload probe also checks regular, affine, doubled and window sprites in both HBlank configurations. These are separate from mGBA's scored groups.
@@ -82,7 +88,7 @@ The source build now decodes 4- and 8-bit Huffman assets and applies all three G
 | :--- | :--- |
 | Timing | More hardware comparisons for bus contention, prefetch and interrupts |
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
-| Graphics | Mid-scanline OAM/VRAM and window-register changes, plus physical measurements of the exact HBlank-free fetch cutoff |
+| Graphics | Mid-fetch OAM/VRAM updates, live layer/palette timing beyond window controls, and physical measurements of the exact HBlank-free fetch cutoff |
 | Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
 | Input | Broader controller support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
@@ -114,7 +120,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 
 ### Saving and upgrading
 
-Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. This build can read earlier slots, but old builds cannot load the new format. Older slots have no sound phase or cartridge identity. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
+Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The raster preview writes **v3** slots and reads v1/v2 and previously supported legacy slots. Older executables cannot open v3: back up older slots or use an unused slot before trying the preview. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
 
 Loading a slot preserves the paused/running state. It does not overwrite the on-disk battery save just because you went back in time. The next in-game save can still change it. If an autosave fails, the emulator keeps the pending data for another attempt. The diagnostic modes do not use your normal saves.
 

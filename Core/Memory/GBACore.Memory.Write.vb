@@ -163,6 +163,8 @@ Partial Public Class GBACore
 
                 If off < IO.Length - 1 Then
                     Dim oldVal = CUShort(IO(off) Or (CUShort(IO(off + 1)) << 8))
+                    If oldVal <> value AndAlso ((off >= &H40 AndAlso off <= &H4A) OrElse
+                        (off = 0 AndAlso ((oldVal Xor value) And &HF000US) <> 0)) Then SyncWindowRaster(CycleCount)
                     IO(off) = b0 : IO(off + 1) = b1
                     CheckDMA(off, value, oldVal)
                     If off >= &H28 AndAlso off < &H40 Then UpdateAffineOrigin(off)
@@ -241,6 +243,8 @@ Partial Public Class GBACore
                     If APU IsNot Nothing Then APU.Wave.WriteRAM(off - &H90, value)
                 End If
 
+                If IO(off) <> value AndAlso ((off >= &H40 AndAlso off <= &H4B) OrElse
+                    (off = 1 AndAlso ((IO(off) Xor value) And &HF0) <> 0)) Then SyncWindowRaster(CycleCount)
                 IO(off) = value
                 If off >= &H28 AndAlso off < &H40 Then UpdateAffineOrigin(off)
                 If off = 2 Then UpdateGreenSwap()

@@ -236,8 +236,10 @@ Partial Public Class GBACore
                     CheckPendingDMAs(2)
                 End If
             ElseIf CycleCount = LineClocks Then
+                SyncWindowRaster(LineClocks)
                 CycleCount = 0
                 InternalVCount = (InternalVCount + 1) Mod 228
+                BeginWindowLine(InternalVCount)
                 IO(6) = CByte(InternalVCount)
                 TickVideoCapture()
                 IO(4) = IO(4) And CByte(&H38)

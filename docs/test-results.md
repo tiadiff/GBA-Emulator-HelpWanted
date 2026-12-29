@@ -43,10 +43,10 @@ The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emul
 On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
 
 ```powershell
-.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms -IncludeSpriteFetch
+.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms -IncludeSpriteFetch -IncludeRasterWindows
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. Omit all four optional switches for the HLE/RTC release; omit both `-IncludeWindowRoms` and `-IncludeSpriteFetch` for the Affine Atlas preview. Those downloads predate the respective commands. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. Use none of the five optional switches with the HLE/RTC release; use only `-IncludeCodecRom -IncludeAffineRom` with the earlier Affine Atlas preview. Those downloads predate the respective commands. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -302,7 +302,7 @@ dotnet run --project HeadlessTest -c Release -- --window-scenes
 
 The key is then pressed again: the original reference must reappear. Local BIOS and HLE runs use the same PPU, so their agreement is not a second hardware measurement. Neither the ROM nor the published reference image is redistributed. The before/after figure uses our own emulator captures.
 
-**Original diagnostic.** Eighteen workload pages place transparent objects ahead of a red probe and a later green marker (a white mask for the OBJ-window case). The guest changes OAM and display settings on A press/release. An external checker compares all 240 pixels of eight rows on each page. These are analytical slot schedules, not 18 physical captures. The tests include one-beat clipped objects, right-edge overhang, skipped OAM entries, affine matrix setup, doubled fields, 4/8 bpp, HBlank interval free, and a wrapped tall object. The earlier core passed 2/18 limited workloads; the new one passes **18/18**. Both pass all **18 unlimited controls**. For example, with nineteen active 64-pixel regular fillers, 12 probe pixels fit and none of the later marker fits. Changing DISPCNT.bit5 across the previous line's clock 40 produces 12/0/12 visible probe pixels on three adjacent lines; loading a mid-line slot reproduces the complete frame. Save-state format stays v2.
+**Original diagnostic.** Eighteen workload pages place transparent objects ahead of a red probe and a later green marker (a white mask for the OBJ-window case). The guest changes OAM and display settings on A press/release. An external checker compares all 240 pixels of eight rows on each page. These are analytical slot schedules, not 18 physical captures. The tests include one-beat clipped objects, right-edge overhang, skipped OAM entries, affine matrix setup, doubled fields, 4/8 bpp, HBlank interval free, and a wrapped tall object. The earlier core passed 2/18 limited workloads; the new one passes **18/18**. Both pass all **18 unlimited controls**. For example, with nineteen active 64-pixel regular fillers, 12 probe pixels fit and none of the later marker fits. Changing DISPCNT.bit5 across the previous line's clock 40 produces 12/0/12 visible probe pixels on three adjacent lines; loading a mid-line slot reproduces the complete frame. The sprite-fetch revision kept save-state format v2. The later raster-window preview uses v3 to preserve mid-line history.
 
 **Timing scope.** This is an event-based, per-output-line fetch model, not a cycle-stepped PPU. OAM probes can overlap the first and last drawing slots; the model clips off-left pixels at fetch granularity and does not make unused screen pixels beyond the right edge free. The derived schedule is rebuilt from OAM bands, not serialized. The [NBA fetch-stage notes](https://nba-emu.github.io/hw-docs/ppu/sprite.html) document the two-stage timing. The full/short windows used here are 1,232/964 clocks **including** startup; [GBATEK's overview](https://problemkaputt.de/gbatek-lcd-obj-overview.htm) reports aggregate rendering budgets of 1,210/954, not a detailed bus trace. The exact HBlank-free boundary is still model-dependent, not independently measured by us on a physical GBA. Live OAM or tile edits during individual fetch beats are not reproduced by this change.
 
@@ -313,6 +313,32 @@ dotnet run --project HeadlessTest -c Release -- --write-sprite-fetch-rom C:\GBA\
 ```
 
 Append a local 16-KiB BIOS to either test command to compare firmware modes. The optional export creates an original MIT direct-entry diagnostic without a proprietary logo. It never overwrites a file. [External checker](../HeadlessTest/SpriteBudgetChecks.cs) · [Workload generator](../HeadlessTest/SpriteFetchLab.cs).
+
+## Mid-scanline window edges
+
+[Raster Window preview and optional original demo](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-raster-preview). Before this change the renderer sampled the six window registers once per line. It could represent static rectangles but could not extend an open window mid-line, miss an edge already behind the beam, or change the window's layer selection for only the remaining pixels.
+
+The rectangular comparators now keep start/stop flags, including horizontal comparisons at coordinates 240–255 and vertical comparisons during VBlank. A matched stop wins over a simultaneous start. For this timing model horizontal comparisons are at `4*x`, layer permissions at `46+4*x` and the SFX gate at `48+4*x` clocks after the start of the line. An MMIO write first completes the preceding clocks. The deferred renderer records two possible six-bit masks per visible pixel so OBJ coverage can still be resolved from the sprite path. No unbounded write log is retained. WIN0 has priority over WIN1, then OBJ window, then outside; the existing special rule for forced OBJ alpha is preserved.
+
+| Check | Before (`0f29957`) | Raster preview |
+| :--- | ---: | ---: |
+| Timed bus fixtures, full width of the selected scanlines | 4/21 | **21/21** |
+| Window Loom guest frames: live, hold A, release A | 1/3 | **3/3** |
+| Differing pixels in the live 240×160 frame | 12,672 | **0** |
+
+The 21 synthetic fixtures include same-clock vs one-clock-late writes, missed horizontal/vertical boundaries, VBlank and hidden X coordinates, byte/halfword/word writes, immediate and HBlank DMA, WIN0/WIN1 switching, OBJ-conditioned masks and a layer vs SFX transition at a single pixel. A separate slot saved between the layer and effect phases restores the expected row, full frame and byte-identical end state. The two firmware modes share this PPU; running the ROM with both is not a second hardware measurement.
+
+**Independent frame check.** The exact same original direct-boot ROM was run in the official [NanoBoyAdvance 1.8.3 Windows release](https://codeberg.org/nba-emu/NanoBoyAdvance/releases/tag/v1.8.3). Native 3× nearest-neighbour captures were sampled at 240×160, with colour correction and LCD ghosting off. All RGB pixels matched VB-GBA at the three checkpoints. The runner checks the independent frame fingerprints as well as a mathematical sampling of the original tile art. The live and held poses differ at 12,672 pixels. Exact per-clock boundary tests are analytical and consistent with the reference [window comparator](https://codeberg.org/nba-emu/NanoBoyAdvance/src/commit/e8482c1efc6cde3f553e8170a51abea71cee426e/src/nba/src/hw/ppu/window.cc) and [layer merger](https://codeberg.org/nba-emu/NanoBoyAdvance/src/commit/e8482c1efc6cde3f553e8170a51abea71cee426e/src/nba/src/hw/ppu/merge.cc); the screenshots alone do not verify those phase offsets on real silicon. This does not make palette changes, global BG/OBJ pipeline enables, arbitrary VRAM writes or blending coefficients dot-accurate.
+
+**Slots.** V3 stores the current comparator flags, sampled prefix and the collected raster masks. The reader still accepts v1, v2 and previously supported legacy slots. For old formats the past image is reconstructed from the information they actually stored. Genuine mid-line v1 and v2 slots written by earlier binaries were opened in the new core. With A held (the same intended image in all versions), the clock, PC and frame matched on load and after six further frames. Do not expect older executables to accept v3 slots. Back up old slots or use a new slot. In-game raw saves and clock sidecars use their previous formats.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --raster-windows
+dotnet run --project HeadlessTest -c Release -- --raster-windows C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --write-window-loom C:\GBA\window-loom.gba
+```
+
+The optional MIT image is 20,512 bytes; SHA-256 `4c53efde9bba9a04094d156559191b4727cdab5fd3292d70a82aa641fec66ebb`. No BIOS, proprietary logo or game assets are embedded. The export refuses to overwrite an existing file. In the Windows UI use `--test-rom` and hold/release **A** to switch the edge. [Guest program and pattern sampler](../HeadlessTest/WindowLoomRom.cs) · [Bus and replay tests](../HeadlessTest/RasterWindowChecks.cs).
 
 ## Implementation references
 

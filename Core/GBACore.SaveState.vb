@@ -138,7 +138,7 @@ Partial Public Class GBACore
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
-    Private Const SlotVersion As Integer = 2
+    Private Const SlotVersion As Integer = 3
     Private Const DigestSize As Integer = 32
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
     Private Const HleStateV1 As UInteger = &H31454C48UI ' HLE1
@@ -289,6 +289,11 @@ Partial Public Class GBACore
         APU.TransferState(state)
         TransferDisplay(state)
         If version >= 2 Then TransferCartridge(state)
+        If version >= 3 Then
+            TransferWindowRaster(state)
+        ElseIf state.Reading Then
+            RestoreOldWindowRaster()
+        End If
     End Sub
 
     Private Sub TransferClock(state As StateStream, legacy As Boolean)

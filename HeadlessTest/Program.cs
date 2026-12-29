@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--raster-windows" or "--write-window-loom", ..]) return RasterWindowChecks.Run(args);
 if (args is ["--sprite-fetch" or "--write-sprite-fetch-rom", ..]) return SpriteFetchLab.Run(args);
 if (args is ["--max-sprites", ..]) return SpriteBudgetChecks.Run(args);
 if (args is ["--window-scenes"]) return WindowSceneChecks.Run();
@@ -30,6 +31,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       HeadlessTest --bios-codecs [16 KiB BIOS] | --write-codec-rom <new file>");
     Console.Error.WriteLine("       " + SpriteBudgetChecks.Usage);
     Console.Error.WriteLine("       " + SpriteFetchLab.Usage);
+    Console.Error.WriteLine("       " + RasterWindowChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");
     Console.Error.WriteLine("       " + WindowChecks.Usage);
     Console.Error.WriteLine("       " + BiosAffineChecks.Usage);

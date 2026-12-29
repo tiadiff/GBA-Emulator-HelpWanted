@@ -1,7 +1,7 @@
 # Run from any directory on Windows with the .NET 8 SDK. With -Runner, validate
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
-param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch)
+param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -61,6 +61,14 @@ try {
         Invoke-Check -Arguments @('--bios-affine') -RequiredLines @(
             'Affine matrices: 1024/1024 (HLE)',
             'Affine scenes: 6/6 (HLE; complete frames)'
+        )
+    }
+
+    if ($IncludeRasterWindows) {
+        Invoke-Check -Arguments @('--raster-windows') -RequiredLines @(
+            'Raster window bus fixtures: 21/21',
+            'Between-phase slot: reference row PASS, frame and state identical',
+            'Window Loom frames: 3/3 (HLE; two distinct poses)'
         )
     }
 
@@ -134,6 +142,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeSpriteFetch) {
             'Max Sprites: published frame matched and OAM toggle passed. OBJ fetch: **18/18** limited and **18/18** unlimited workload controls; scanline/slot replay passed.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeRasterWindows) {
+            'Raster windows: **21/21** timed bus fixtures; mid-dot slot replay and all **3/3** Window Loom captures passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }
