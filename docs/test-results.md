@@ -36,6 +36,20 @@ The [result image](images/vb-gba-mgba-r83.png) assembles the score rows captured
 
 ## Reproduce the result
 
+### Public Windows CI (no BIOS)
+
+The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emulator and runs its core self-test, all 11 mGBA v0-r83 score groups, five video comparisons, the RTC serial diagnostic and both EEPROM geometries. The [runner script](../scripts/Test-PublicRoms.ps1) fetches three pinned inputs from the authors, verifies their SHA-256 digests before use, and removes its temporary directory afterwards. CI never uploads downloaded ROMs or uses a BIOS. The full hardware, audio and homebrew-session batches below are separate local validations, not implied by a green CI badge.
+
+On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
+
+```powershell
+.\scripts\Test-PublicRoms.ps1
+```
+
+To check the Windows download instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+
+### Manual suite run
+
 1. On Windows, install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) and clone this repository.
 2. Extract `suite.gba` from the [official v0-r83 archive](https://s3.amazonaws.com/mgba/tests/suite-v0-r83.zip). Use this pinned version rather than the moving `latest` build. [Suite project](https://github.com/mgba-emu/suite) · [Announcement and downloads](https://forums.mgba.io/showthread.php?tid=18).
 3. Start without a BIOS file. To compare against the original firmware, repeat the run with a local BIOS dump as the last argument. No firmware or test ROMs are included.
@@ -87,7 +101,7 @@ The following observations are from the earlier [r83 milestone](https://github.c
 
 ## Additional hardware ROMs
 
-The updated core also passes **19 of 19 self-checking ROMs** in two independent sets. The unit here is a ROM, **not** an assertion in the mGBA suite. This does not change its denominator. Build this revision to run with or without firmware. The [HW19 package](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-hw19) supports this command with a BIOS only. The earlier `vb-gba-r83` package predates the hardware runner.
+The updated core also passes **19 of 19 self-checking ROMs** in two independent sets. The unit here is a ROM, **not** an assertion in the mGBA suite. This does not change its denominator. The [HLE/RTC package](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-hle-rtc) runs them with or without a firmware file. The [HW19 package](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-hw19) supports this command with a BIOS only. The earlier `vb-gba-r83` package predates the hardware runner.
 
 | Diagnostic set | Reproduction target | Result |
 | :-- | :-- | --: |

@@ -1,5 +1,6 @@
 # VB-GBA — Game Boy Advance emulator in VB.NET
 
+[![Windows HLE checks](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml/badge.svg?branch=main)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml)
 [![Hardware diagnostics: 19 of 19](https://img.shields.io/badge/hardware_ROMs-19%2F19-0b8060)](docs/test-results.md#additional-hardware-roms)
 [![mGBA suite v0-r83: 6914 of 6914](https://img.shields.io/badge/mGBA_v0--r83-6914%2F6914-0b8060)](docs/test-results.md)
 [![Windows x64 release](https://img.shields.io/badge/Windows_x64-download-2369ba)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest)
@@ -15,9 +16,9 @@
 
 ## The same test scores with or without a BIOS file
 
-In this source revision the built-in BIOS emulation (HLE) passes **6,914 of 6,914** automated mGBA checks, up from 6,115. We fixed integer math and its cycle costs, unaligned memory transfers, interrupt waits and LZ77 decompression. The HLE run needs no firmware file. We repeated the tests with an original GBA BIOS and obtained the same scores.
+The built-in BIOS emulation (HLE) passes **6,914 of 6,914** automated mGBA checks, up from 6,115. We fixed integer math and its cycle costs, unaligned memory transfers, interrupt waits and LZ77 decompression. The HLE run needs no firmware file. We repeated the tests with an original GBA BIOS and obtained the same scores.
 
-Build this revision to reproduce HLE results. The earlier HW19 download requires a BIOS for the full hardware test run.
+Get the [HLE and cartridge-clock release for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-hle-rtc). It includes the same headless runner used for the scores below. The [Windows CI log](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml) shows the checks that run without a BIOS on each change to `main`.
 
 | What we ran | Result |
 | :--- | ---: |
@@ -37,7 +38,7 @@ Both runs used a fresh instance per ROM or test group. Nine more visual or measu
 
 [Four homebrew sessions](docs/test-results.md#homebrew-sessions) ran for 38,300 frames in HLE mode. Double Maze completed all 40 levels using only controller inputs. A fresh boot showed all 40 checkmarks. Bento Block restored the board, Paws Off! its high score, and Dustline the saved position.
 
-The same tests caught a save-state bug that a screenshot would miss: after a reload, the picture matched but the sound did not. Replaying 300 frames per game now matches **all 1,200 frames** for audio, pixels, clock and program counter. These checks use `--sessions` in the source build and are separate from the hardware scores.
+The same tests caught a save-state bug that a screenshot would miss: after a reload, the picture matched but the sound did not. Replaying 300 frames per game now matches **all 1,200 frames** for audio, pixels, clock and program counter. These checks use the included `--sessions` runner and are separate from the hardware scores.
 
 ## Cartridge clock and EEPROM
 
