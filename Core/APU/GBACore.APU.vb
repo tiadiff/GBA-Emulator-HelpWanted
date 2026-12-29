@@ -57,13 +57,14 @@ Partial Public Class GBACore
         Public MasterRBuffer As New RingBuffer(512)
         Private oscDecimationCounter As Integer = 0
 
-        Public Sub New(core As GBACore)
+        Public Sub New(core As GBACore, Optional playAudio As Boolean = True)
             Me.Core = core
-            WaveOut = New WaveOutEvent()
             WaveProvider = New BufferedWaveProvider(New WaveFormat(SAMPLE_RATE, 16, 2))
             WaveProvider.BufferLength = SAMPLE_RATE * 2 * 2 ' 1 sec buffer
             WaveProvider.DiscardOnBufferOverflow = True
+            If Not playAudio Then Return
 
+            WaveOut = New WaveOutEvent()
             WaveOut.Init(WaveProvider)
             WaveOut.Play()
         End Sub

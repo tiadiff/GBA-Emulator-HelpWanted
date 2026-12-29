@@ -18,7 +18,11 @@ Partial Public Class GBACore
             End Select
         End Get
         Set(value As UInteger)
-            If index = 15 Then UserRegs(15) = value : Return
+            If index = 15 Then
+                UserRegs(15) = value
+                pipelineEmpty = True
+                Return
+            End If
             Dim mode = CPSR And &H1FUI
             Select Case index
                 Case 8 To 12 : If mode = &H11 Then FIQRegs(index - 8) = value Else UserRegs(index) = value

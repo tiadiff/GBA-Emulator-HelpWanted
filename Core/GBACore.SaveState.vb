@@ -44,6 +44,79 @@ Partial Public Class GBACore
         End Try
     End Sub
 
+    ' Coda opzionale: i file precedenti finiscono dopo IsHalted o dopo i latch.
+    ' Gli stati si salvano fra istruzioni, non durante una coppia lettura/scrittura DMA.
+    Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
+
+    Private Sub WriteClockState(writer As BinaryWriter)
+        writer.Write(ClockStateV1)
+        writer.Write(masterClock)
+        writer.Write(irqReady)
+        writer.Write(lcdIrqMask)
+        writer.Write(lcdIrqAt)
+        writer.Write(pendingTimers)
+        For Each value In pendingTimerValue
+            writer.Write(value)
+        Next
+        writer.Write(pipelineEmpty)
+        writer.Write(fetchSequential)
+        writer.Write(prefetchClocks)
+        writer.Write(OpenBus)
+        writer.Write(dmaQueued)
+        writer.Write(dmaOnBus)
+        For i = 0 To 3
+            writer.Write(DMACurrentCount(i))
+            writer.Write(dmaReadyAt(i))
+        Next
+        writer.Write(BG2InternalX)
+        writer.Write(BG2InternalY)
+        writer.Write(BG3InternalX)
+        writer.Write(BG3InternalY)
+    End Sub
+
+    Private Sub ReadClockState(reader As BinaryReader)
+        dmaActive = 0
+        If reader.BaseStream.Position = reader.BaseStream.Length OrElse reader.ReadUInt32() <> ClockStateV1 Then
+            ' Non ereditare eventi dalla partita precedente dopo un ripristino legacy.
+            masterClock = CLng(InternalVCount) * LineClocks + CycleCount
+            irqReady = Long.MaxValue
+            lcdIrqMask = 0
+            pendingTimers = 0
+            pipelineEmpty = True
+            BreakFetchSequence()
+            OpenBus = 0
+            dmaQueued = 0
+            dmaOnBus = False
+            For i = 0 To 3
+                DMACurrentCount(i) = DmaCount(i)
+            Next
+            ReloadBGAffineRegisters()
+            Return
+        End If
+        masterClock = reader.ReadInt64()
+        irqReady = reader.ReadInt64()
+        lcdIrqMask = reader.ReadInt32()
+        lcdIrqAt = reader.ReadInt64()
+        pendingTimers = reader.ReadInt32()
+        For i = 0 To pendingTimerValue.Length - 1
+            pendingTimerValue(i) = reader.ReadUInt16()
+        Next
+        pipelineEmpty = reader.ReadBoolean()
+        fetchSequential = reader.ReadBoolean()
+        prefetchClocks = reader.ReadInt32()
+        OpenBus = reader.ReadUInt32()
+        dmaQueued = reader.ReadInt32()
+        dmaOnBus = reader.ReadBoolean()
+        For i = 0 To 3
+            DMACurrentCount(i) = reader.ReadInt32()
+            dmaReadyAt(i) = reader.ReadInt64()
+        Next
+        BG2InternalX = reader.ReadInt32()
+        BG2InternalY = reader.ReadInt32()
+        BG3InternalX = reader.ReadInt32()
+        BG3InternalY = reader.ReadInt32()
+    End Sub
+
     Public Sub SaveState(path As String)
         Try
             Using fs As New System.IO.FileStream(path, System.IO.FileMode.Create)
@@ -84,6 +157,11 @@ Partial Public Class GBACore
                     bw.Write(FlashBank)
                     bw.Write(CInt(CartBackupType))
                     bw.Write(IsHalted)
+                    bw.Write(biosLatch)
+                    For Each latch In DMALatch
+                        bw.Write(latch)
+                    Next
+                    WriteClockState(bw)
                 End Using
             End Using
         Catch
@@ -131,9 +209,20 @@ Partial Public Class GBACore
                     FlashBank = br.ReadInt32()
                     CartBackupType = CType(br.ReadInt32(), BackupMediaType)
                     IsHalted = br.ReadBoolean()
+                    ' Gli stati precedenti non contengono i latch BIOS e DMA.
+                    biosLatch = 0
+                    Array.Clear(DMALatch, 0, DMALatch.Length)
+                    If fs.Length - fs.Position >= 4 * (1 + DMALatch.Length) Then
+                        biosLatch = br.ReadUInt32()
+                        For i As Integer = 0 To DMALatch.Length - 1
+                            DMALatch(i) = br.ReadUInt32()
+                        Next
+                    End If
+                    ReadClockState(br)
                 End Using
             End Using
             
+            ResetLineCaches()
             Array.Clear(FramePixels, 0, FramePixels.Length)
             Array.Clear(WinMaskCache, 0, WinMaskCache.Length)
             Array.Clear(ObjWinPixelsCache, 0, ObjWinPixelsCache.Length)

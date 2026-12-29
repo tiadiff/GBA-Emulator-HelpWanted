@@ -118,7 +118,10 @@ Partial Public Class GBACore
                     If (flags And 2) <> 0 Then Array.Clear(IRAM, 0, &H7E00) ' Lascia intatti gli ultimi 512 byte (Stack)
                     If (flags And 4) <> 0 Then Array.Clear(PaletteRAM, 0, PaletteRAM.Length)
                     If (flags And 8) <> 0 Then Array.Clear(VRAM, 0, VRAM.Length)
-                    If (flags And 16) <> 0 Then Array.Clear(OAM, 0, OAM.Length)
+                    If (flags And 16) <> 0 Then
+                        Array.Clear(OAM, 0, OAM.Length)
+                        oamDirty = True
+                    End If
                     ' Nota: flag per SIO, Sound e OtherRegs per ora ignorati.
 
                 Case &H2 ' Halt - halt CPU until any enabled IRQ fires
@@ -129,6 +132,7 @@ Partial Public Class GBACore
                     
 
                 Case &H4 ' IntrWait - wait for specific interrupt
+                    Write16(&H4000208, 1) ' Il BIOS riabilita IME prima di HALT
                     ' R0: 0 = return if already pending, 1 = discard pending and wait for new
                     ' R1: bitmask of interrupt flags to wait for
                     Dim waitFlags = CUShort(R(1) And &HFFFF)
@@ -148,6 +152,7 @@ Partial Public Class GBACore
 
                 Case &H5 ' VBlankIntrWait - halt until VBlank fires
                     ' VBlankIntrWait is equivalent to IntrWait(1, 1)
+                    Write16(&H4000208, 1)
                     Dim ie = Read16(&H4000200)
                     Write16(&H4000200, CUShort(ie Or 1US)) ' Assicura che VBlank IRQ sia abilitato in hardware
                     

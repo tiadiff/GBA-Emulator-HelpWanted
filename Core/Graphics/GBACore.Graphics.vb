@@ -24,9 +24,9 @@ Partial Public Class GBACore
         For i = 0 To 38399 : ObjRenderedIndex(i) = 255 : Next
 
         ' Disegna il colore di sfondo (Backdrop) - Colore 0 della Palette
-        Dim backdropCol = CUShort(PaletteRAM(0) Or (CUShort(PaletteRAM(1)) << 8))
-        Dim bgARGB = GBAtoARGB(backdropCol)
-        For i = 0 To 38399 : FramePixels(i) = bgARGB : Next
+        For y As Integer = 0 To 159
+            Array.Fill(FramePixels, GBAtoARGB(LineColor(y, 0)), y * 240, 240)
+        Next
 
         Dim dispCnt = ReadIO16(&H0)
         
@@ -37,7 +37,10 @@ Partial Public Class GBACore
         End If
 
         If ConfigManager.CurrentConfig.EnforceSpriteLimit Then
-            EvaluateSpriteLimits(dispCnt)
+            Array.Clear(SpriteVisibleMask)
+            For band = 0 To oamBands - 1
+                EvaluateSpriteLimits(oamSnapshots(band), oamStart(band), oamStart(band + 1))
+            Next
         End If
 
         BuildWindowMask()
@@ -53,7 +56,9 @@ Partial Public Class GBACore
 
             RenderBitmapMode(prio)
             
-            RenderSprites(prio)
+            For band = 0 To oamBands - 1
+                RenderSprites(prio, oamSnapshots(band), oamStart(band), oamStart(band + 1))
+            Next
         Next
 
         ' Green Swap (Undocumented)

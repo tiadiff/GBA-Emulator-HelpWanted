@@ -8,7 +8,7 @@ Partial Public Class GBACore
             Private DutyPos As Integer = 0
             Private EnvVol As Integer = 0
             Private EnvTimer As Integer = 0
-            Private Enable As Boolean = False
+            Friend Enable As Boolean = False
 
             ' Sweep & Length
             Private SweepTimer As Integer = 0

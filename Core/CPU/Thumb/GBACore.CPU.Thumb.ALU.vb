@@ -51,7 +51,13 @@ Partial Public Class GBACore
                 Case 10 : res = vd - vs : wr = False
                 Case 11 : res = vd + vs : wr = False
                 Case 12 : res = vd Or vs
-                Case 13 : res = vd * vs
+                Case 13
+                    Dim iterations = MultiplyIterations(vd) ' THUMB MUL usa Rd come moltiplicatore
+                    InternalCycles(iterations)
+                    R(rd) = vd * vs
+                    Dim carry = MultiplyCarry(vs, vd, 0UL, iterations, False, True)
+                    SetFlags(R(rd), carryOut:=If(carry, 1, 0))
+                    Return True
                 Case 14 : res = vd And Not vs
                 Case 15 : res = Not vs
             End Select
@@ -59,7 +65,8 @@ Partial Public Class GBACore
             If wr Then R(rd) = res
 
             If typ = 2 OrElse typ = 3 OrElse typ = 4 OrElse typ = 7 Then 
-                SetFlags(res, 0, 0, 0, If(c_bit, 1, 0)) 
+                InternalCycles(1)
+                SetFlags(res, 0, 0, 0, If(c_bit, 1, 0))
             ElseIf typ = 5 Then ' ADC Flags in-line perfetti
                 Dim n = (res And &H80000000UI) <> 0 : Dim z = (res = 0) : Dim c = (res64 > &HFFFFFFFFUL)
                 Dim v = (Not (vd Xor vs) And (vd Xor res) And &H80000000UI) <> 0

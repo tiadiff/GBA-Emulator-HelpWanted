@@ -2,10 +2,7 @@ Imports System.Drawing
 Imports System.Runtime.InteropServices
 
 Partial Public Class GBACore
-    Private Sub EvaluateSpriteLimits(dispCnt As UShort)
-        Dim hblankFree = (dispCnt And &H20) <> 0
-        Dim maxCycles = If(hblankFree, 954, 1210)
-        
+    Private Sub EvaluateSpriteLimits(spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
         Dim cyclesPerLine(159) As Integer
 
         Dim sprSizes(,,) As Integer = {
@@ -15,11 +12,10 @@ Partial Public Class GBACore
         }
         
         For i = 0 To 127
-            For y = 0 To 159 : SpriteVisibleMask(i, y) = False : Next
             
             Dim addr = i * 8
-            Dim a0 = CUShort(OAM(addr) Or (CUShort(OAM(addr + 1)) << 8))
-            Dim a1 = CUShort(OAM(addr + 2) Or (CUShort(OAM(addr + 3)) << 8))
+            Dim a0 = CUShort(spriteMemory(addr) Or (CUShort(spriteMemory(addr + 1)) << 8))
+            Dim a1 = CUShort(spriteMemory(addr + 2) Or (CUShort(spriteMemory(addr + 3)) << 8))
             
             Dim isAffine = (a0 And &H100) <> 0
             Dim isDouble = isAffine AndAlso (a0 And &H200) <> 0
@@ -47,8 +43,9 @@ Partial Public Class GBACore
 
             For py = 0 To drawH - 1
                 Dim yD = (objY + py) And 255
-                If yD >= 160 Then Continue For
+                If yD < firstLine OrElse yD >= endLine Then Continue For
 
+                Dim maxCycles = If((DISPCNT_Line(yD) And &H20) <> 0, 954, 1210)
                 If cyclesPerLine(yD) + reqCycles <= maxCycles Then
                     cyclesPerLine(yD) += reqCycles
                     SpriteVisibleMask(i, yD) = True
@@ -57,7 +54,7 @@ Partial Public Class GBACore
         Next
     End Sub
 
-    Private Sub RenderSprites(targetPrio As Integer)
+    Private Sub RenderSprites(targetPrio As Integer, spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
         Dim sprSizes(,,) As Integer = {
             {{8, 8}, {16, 16}, {32, 32}, {64, 64}},
             {{16, 8}, {32, 8}, {32, 16}, {64, 32}},
@@ -66,9 +63,9 @@ Partial Public Class GBACore
 
         For i = 127 To 0 Step -1
             Dim addr = i * 8
-            Dim a0 = CUShort(OAM(addr) Or (CUShort(OAM(addr + 1)) << 8))
-            Dim a1 = CUShort(OAM(addr + 2) Or (CUShort(OAM(addr + 3)) << 8))
-            Dim a2 = CUShort(OAM(addr + 4) Or (CUShort(OAM(addr + 5)) << 8))
+            Dim a0 = CUShort(spriteMemory(addr) Or (CUShort(spriteMemory(addr + 1)) << 8))
+            Dim a1 = CUShort(spriteMemory(addr + 2) Or (CUShort(spriteMemory(addr + 3)) << 8))
+            Dim a2 = CUShort(spriteMemory(addr + 4) Or (CUShort(spriteMemory(addr + 5)) << 8))
 
             Dim isAffine = (a0 And &H100) <> 0
             Dim isDouble = isAffine AndAlso (a0 And &H200) <> 0
@@ -106,16 +103,17 @@ Partial Public Class GBACore
             If isAffine Then
                 Dim paramIdx = (a1 >> 9) And 31
                 Dim pBase = paramIdx * 32
-                pa = CShort(OAM(pBase + 6) Or (CUShort(OAM(pBase + 7)) << 8))
-                pb = CShort(OAM(pBase + 14) Or (CUShort(OAM(pBase + 15)) << 8))
-                pc = CShort(OAM(pBase + 22) Or (CUShort(OAM(pBase + 23)) << 8))
-                pd = CShort(OAM(pBase + 30) Or (CUShort(OAM(pBase + 31)) << 8))
+                pa = CShort(spriteMemory(pBase + 6) Or (CUShort(spriteMemory(pBase + 7)) << 8))
+                pb = CShort(spriteMemory(pBase + 14) Or (CUShort(spriteMemory(pBase + 15)) << 8))
+                pc = CShort(spriteMemory(pBase + 22) Or (CUShort(spriteMemory(pBase + 23)) << 8))
+                pd = CShort(spriteMemory(pBase + 30) Or (CUShort(spriteMemory(pBase + 31)) << 8))
             End If
 
             For py = 0 To drawH - 1
                 Dim yD = (y + py) And 255
-                If yD >= 160 Then Continue For
+                If yD < firstLine OrElse yD >= endLine Then Continue For
                 
+                If ConfigManager.CurrentConfig.EnforceSpriteLimit AndAlso Not SpriteVisibleMask(i, yD) Then Continue For
                 Dim dispCntLine = DISPCNT_Line(yD)
                 If (dispCntLine And &H1000) = 0 Then Continue For
                 
@@ -192,7 +190,7 @@ Partial Public Class GBACore
                         ObjRenderedIndex(pixelIdx) = CByte(i)
 
                         Dim pAddr As Integer = If(is8bpp, 512 + (c * 2), 512 + (pal * 32) + (c * 2))
-                        Dim col = CUShort(PaletteRAM(pAddr) Or (CUShort(PaletteRAM(pAddr + 1)) << 8))
+                        Dim col = LineColor(yD, pAddr)
                         FramePixels(pixelIdx) = GBAtoARGB(col)
                     End If
                 Next

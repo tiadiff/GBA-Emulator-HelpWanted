@@ -1,18 +1,26 @@
-# VB-GBA: a Game Boy Advance emulator written in VB.NET
+# VB-GBA — Game Boy Advance emulator in VB.NET
 
-![Help wanted](https://img.shields.io/badge/help-wanted-159818)
+[![mGBA suite v0-r83: 6914 of 6914](https://img.shields.io/badge/mGBA_v0--r83-6914%2F6914-0b8060)](docs/test-results.md)
+[![Windows x64 release](https://img.shields.io/badge/Windows_x64-download-2369ba)](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83)
 ![VB.NET on .NET 8](https://img.shields.io/badge/VB.NET-.NET%208-512BD4)
-![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
+[![Contributors welcome](https://img.shields.io/badge/contributors-welcome-7851ac)](CONTRIBUTING.md)
 
-VB-GBA is a Game Boy Advance emulator written from scratch in Visual Basic .NET. The processor, the graphics and the sound are all in this repository, in readable code: there is no emulation library underneath. It already runs commercial games such as *GTA Advance*. What is missing is accuracy, and that is where **you can help**.
+**VB-GBA** is a Game Boy Advance emulator and debugger for Windows. The ARM7TDMI CPU, memory bus, graphics and audio are implemented in Visual Basic .NET. There is no external emulation core. Step through an ARM or Thumb instruction, inspect a tilemap, or see what happens to a timer while DMA owns the bus.
 
-![VB-GBA with a game running and its debug windows open: disassembler, memory, I/O registers, palettes, tiles and sprites](docs/images/gba-emulator-debugger-vbnet.png)
+[Download for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83) · [Build from source](#run-it) · [Reproduce the tests](docs/test-results.md) · [Contribute](CONTRIBUTING.md)
 
-[Run it](#run-it) · [What is missing](#what-is-missing) · [Code map](#code-map) · [Open tasks](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
+## 6,914 checks, 11 groups, all passed
+
+VB-GBA passed **100% of the automated checks in the mGBA test suite v0-r83** with an original GBA BIOS and a fresh emulator instance per group. The five separate video comparisons also matched pixel for pixel. This is a result for a specific test ROM, **not** a claim of perfect game compatibility.
+
+[![VB-GBA test results, including 2020 timing checks, 1256 DMA checks and 1026 timer checks](docs/images/vb-gba-mgba-r83.png)](docs/test-results.md)
+
+[See the full scorecard, test order caveats and r76 comparison →](docs/test-results.md)
 
 ## What works
 
-- **Processor:** ARM7TDMI, with the ARM and Thumb instruction sets.
+- **Processor:** ARM7TDMI, ARM and Thumb instructions, pipeline refills and operand-dependent multiply timing.
+- **Bus and interrupts:** Game Pak wait states and prefetch, DMA stalls, timer cascades, HALT wake-up and IRQ latency.
 - **Graphics:** tiled, affine and bitmap backgrounds, sprites, windows, alpha blending and brightness.
 - **Sound:** the four channels of the Game Boy and the two DirectSound channels. Each one can be muted.
 - **BIOS:** optional. Without a BIOS file its functions are emulated.
@@ -20,22 +28,26 @@ VB-GBA is a Game Boy Advance emulator written from scratch in Visual Basic .NET.
 - **Comfort:** drag and drop, recent games, window from 1x to 4x, fast-forward, configurable keys.
 - **Debugging:** disassembler, memory, I/O registers, tiles, tilemaps, sprites, blending, sound channels and an oscilloscope, each in its own window.
 
+![VB-GBA with a game running and its debug windows open: disassembler, memory, I/O registers, palettes, tiles and sprites](docs/images/gba-emulator-debugger-vbnet.png)
+
 ## What is missing
 
 | Area | What to do |
 | :--- | :--- |
-| Timing | Wait states of the memory and the prefetch buffer of the processor |
-| DMA | Stop the processor during a transfer, instead of doing it in no time |
+| Timing | More hardware comparisons for bus contention, prefetch and interrupts |
+| DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
 | Graphics | Borders of the object window and some blending cases |
 | Clock | The real-time clock of the cartridges, used by games such as Pokémon Ruby and Sapphire |
-| Input | Game controllers |
-| Tests | Run the public test ROMs and write down what fails |
+| Input | Broader controller support and configurable gamepad bindings |
+| Tests | Check more ROMs, newer suite revisions, HLE and continuous-session behavior |
 
-You do not need to know the GBA already. The debug windows show what the machine is doing at every moment, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to begin.
+You do not need to know the GBA already. The [open issues](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues) and [contribution guide](CONTRIBUTING.md) explain how to begin.
 
 ## Run it
 
-You need Windows and the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), or Visual Studio 2022.
+**Windows x64:** install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0), extract the [release ZIP](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-r83) and launch `WinFormsApp1.exe`.
+
+**From source:** use Windows and the .NET 8 SDK or Visual Studio 2022.
 
 ```powershell
 git clone https://github.com/tiadiff/GBA-Emulator-HelpWanted.git
@@ -63,6 +75,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 | `Core/Graphics` | Backgrounds, sprites, windows and blending |
 | `Core/APU` | Sound channels and mixing |
 | `Core` | Main loop, interrupts, timers, loading, save states |
+| `HeadlessTest` | Automated test ROM runner and ROM-free timing checks |
 | `UI` | The window of the game and the debug windows |
 | `Config` | Settings, kept in `config.json` |
 

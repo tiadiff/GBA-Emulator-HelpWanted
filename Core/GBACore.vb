@@ -4,6 +4,7 @@ Imports System.Runtime.InteropServices
 
 Partial Public Class GBACore
     Private BIOS(16383) As Byte
+    Private biosLatch As UInteger
     Private ROM(33554432) As Byte
     Public SRAM(32767) As Byte     ' Cartridge Backup SRAM/FRAM (32KB)
     Public EEPROMData(8191) As Byte ' Cartridge Backup EEPROM (max 8KB)
@@ -130,7 +131,6 @@ Partial Public Class GBACore
     Private InternalVCount As Integer = 0
     Private CycleCount As Integer = 0
     Public OpenBus As UInteger = 0
-    Public IOOpenBus As UInteger = 0
 
     ' System Control Registers
     Public WaitCnt As UShort = &H0
@@ -141,7 +141,6 @@ Partial Public Class GBACore
     Public TM_Reload(3) As UShort
     Public TM_Control(3) As UShort
     Public TM_Ticks(3) As Integer
-    Public TM_JustStarted(3) As Boolean
 
     ' Internal DMA Registers
     Public DMASrc(3) As UInteger

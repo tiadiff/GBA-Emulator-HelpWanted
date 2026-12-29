@@ -28,18 +28,39 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub LoadROM(path As String)
+        LoadCartridge(path, True)
+    End Sub
+
+    ' Test ROM: esegui il codice originale della cartuccia senza la sequenza di boot.
+    ' L'eventuale BIOS reale gestisce SWI e IRQ. La SRAM rimane solo in memoria.
+    Public Sub LoadTestROM(path As String, Optional biosPath As String = Nothing)
+        If Not File.Exists(path) Then Throw New FileNotFoundException("ROM di test non trovata.", path)
+        If biosPath IsNot Nothing AndAlso (Not File.Exists(biosPath) OrElse New FileInfo(biosPath).Length <> BIOS.Length) Then
+            Throw New InvalidDataException("Il BIOS deve essere un file da 16 KiB.")
+        End If
+        ClearBIOS()
+        LoadCartridge(path, False)
+        If biosPath IsNot Nothing Then LoadBIOS(biosPath)
+        CartBackupType = BackupMediaType.SRAM
+    End Sub
+
+    Private Sub LoadCartridge(path As String, patchLogo As Boolean)
         If File.Exists(path) Then
             ResetCore()
             Dim bytes = File.ReadAllBytes(path)
-            Array.Clear(ROM, 0, ROM.Length)
+            ' Oltre la ROM il bus Game Pak restituisce i 16 bit bassi dell'indirizzo in halfword.
+            For offset As Integer = bytes.Length And Not 1 To ROM.Length - 2 Step 2
+                ROM(offset) = CByte((offset >> 1) And &HFF)
+                ROM(offset + 1) = CByte((offset >> 9) And &HFF)
+            Next
             Array.Copy(bytes, ROM, Math.Min(bytes.Length, ROM.Length))
 
             ' Patch the Nintendo Logo in the ROM so the BIOS always successfully boots it
-            If ROM.Length >= 160 Then
+            If patchLogo AndAlso bytes.Length >= 160 Then
                 Array.Copy(ValidNintendoLogo, 0, ROM, 4, 156)
             End If
 
-            If ROM.Length >= 192 Then
+            If bytes.Length >= 192 Then
                 GameTitle = System.Text.Encoding.ASCII.GetString(ROM, &HA0, 12).TrimEnd(Chr(0))
                 GameCode = System.Text.Encoding.ASCII.GetString(ROM, &HAC, 4).TrimEnd(Chr(0))
                 MakerCode = System.Text.Encoding.ASCII.GetString(ROM, &HB0, 2).TrimEnd(Chr(0))
@@ -133,11 +154,22 @@ Partial Public Class GBACore
 
         CPSR = 0
         ExePC = 0
+        biosLatch = 0
+        OpenBus = 0
 
         IsRunning = False
         IsHalted = False
+        BatteryModified = False
+        HLEStates.Clear()
+        HLECounter = 0
         InternalVCount = 0
         CycleCount = 0
+        masterClock = 0
+        irqReady = Long.MaxValue
+        pendingTimers = 0
+        lcdIrqMask = 0
+        pipelineEmpty = True
+        BreakFetchSequence()
 
         WaitCnt = 0
         MemCtrl = &HD000020UI
@@ -146,6 +178,13 @@ Partial Public Class GBACore
         Array.Clear(TM_Reload, 0, 4)
         Array.Clear(TM_Control, 0, 4)
         Array.Clear(TM_Ticks, 0, 4)
+        Array.Clear(DMALatch, 0, 4)
+        Array.Clear(DMASrc, 0, 4)
+        Array.Clear(DMADst, 0, 4)
+        Array.Clear(DMACurrentCount, 0, 4)
+        dmaQueued = 0
+        dmaActive = 0
+        dmaOnBus = False
 
         Array.Clear(LastPCs, 0, LastPCs.Length)
         Array.Clear(LastOpcodes, 0, LastOpcodes.Length)
@@ -158,6 +197,7 @@ Partial Public Class GBACore
         CartBackupType = BackupMediaType.None
 
         ReloadBGAffineRegisters()
+        ResetLineCaches()
 
         If APU Is Nothing Then APU = New GBA_APU(Me)
         APU.Reset()

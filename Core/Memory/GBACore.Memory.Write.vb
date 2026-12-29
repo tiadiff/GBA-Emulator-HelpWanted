@@ -1,5 +1,9 @@
 Partial Public Class GBACore
     Private Sub InternalWrite32(address As UInteger, value As UInteger)
+        If (address >> 25) = 7 AndAlso CartBackupType = BackupMediaType.SRAM Then
+            InternalWrite8(address, CByte(value >> CInt((address And 3UI) * 8UI)))
+            Return
+        End If
         address = address And Not 3UI
         Dim b0 = CByte(value And &HFF) : Dim b1 = CByte((value >> 8) And &HFF)
         Dim b2 = CByte((value >> 16) And &HFF) : Dim b3 = CByte((value >> 24) And &HFF)
@@ -7,7 +11,7 @@ Partial Public Class GBACore
             Case &H2 : Dim a = CInt(address And &H3FFFF) : WRAM(a) = b0 : WRAM(a + 1) = b1 : WRAM(a + 2) = b2 : WRAM(a + 3) = b3
             Case &H3 : Dim a = CInt(address And &H7FFF) : IRAM(a) = b0 : IRAM(a + 1) = b1 : IRAM(a + 2) = b2 : IRAM(a + 3) = b3
             Case &H4
-                Dim ioOff = CInt(address And &HFFFF)
+                Dim ioOff = CInt(address And &HFFFFFFUI)
                 If ioOff = &HA0 Then
                     If APU IsNot Nothing Then APU.PushFIFOA(value)
                     Return
@@ -20,22 +24,20 @@ Partial Public Class GBACore
             Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1 : PaletteRAM(a + 2) = b2 : PaletteRAM(a + 3) = b3
             Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
                 VRAM(a) = b0 : VRAM(a + 1) = b1 : VRAM(a + 2) = b2 : VRAM(a + 3) = b3
-            Case &H7 : Dim a = CInt(address And &H3FF) : OAM(a) = b0 : OAM(a + 1) = b1 : OAM(a + 2) = b2 : OAM(a + 3) = b3
-            Case &HE
-                If CartBackupType = BackupMediaType.SRAM Then
-                    SRAM(CInt(address And &H7FFF)) = b0
-                    BatteryModified = True
-                End If
+            Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1 : OAM(a + 2) = b2 : OAM(a + 3) = b3
         End Select
     End Sub
 
     Public Sub Write32(address As UInteger, value As UInteger)
         OpenBus = value
-        If (address >> 24) = 4 Then IOOpenBus = value
         InternalWrite32(address, value)
     End Sub
 
     Private Sub InternalWrite16(address As UInteger, value As UShort)
+        If (address >> 25) = 7 AndAlso CartBackupType = BackupMediaType.SRAM Then
+            InternalWrite8(address, CByte(value >> CInt((address And 1UI) * 8UI)))
+            Return
+        End If
         address = address And Not 1UI
         Dim b0 = CByte(value And &HFF) : Dim b1 = CByte((value >> 8) And &HFF)
         Select Case address >> 24
@@ -50,8 +52,13 @@ Partial Public Class GBACore
                     Return
                 End If
 
-                Dim off = ioOff And &H3FF
-                If off = &H204 Then WaitCnt = value : Return
+                Dim off = CInt(address And &HFFFFFFUI)
+                If off >= IO.Length Then Return
+                If off = &H204 Then
+                    WaitCnt = value And &H5FFFUS
+                    BreakFetchSequence()
+                    Return
+                End If
                 If off = &H300 Then
                     IO(&H300) = b0
                     If b1 = &H80 OrElse b1 = &H0 Then IsHalted = True
@@ -65,19 +72,7 @@ Partial Public Class GBACore
                     Return
                 End If
                 If off >= &H100 AndAlso off <= &H10E Then
-                    Dim tIdx = (off - &H100) \ 4
-                    If (off And 2) = 0 Then
-                        TM_Reload(tIdx) = value
-                    Else
-                        Dim oldCtrl = TM_Control(tIdx)
-                        TM_Control(tIdx) = value And &HFFUS
-                        If (oldCtrl And &H80) = 0 AndAlso (value And &H80) <> 0 Then
-                            TM_Counter(tIdx) = TM_Reload(tIdx)
-                            TM_Ticks(tIdx) = 0
-                            TM_JustStarted(tIdx) = True
-                        End If
-
-                    End If
+                    QueueTimerWrite(off, value)
                     Return
                 End If
                 ' Master Sound Controls
@@ -103,43 +98,58 @@ Partial Public Class GBACore
 
                 ' Pulse 1
                 If off = &H60 Then If APU IsNot Nothing Then APU.Pulse1.NR10 = value
-                If off = &H62 Then If APU IsNot Nothing Then APU.Pulse1.NR11 = value : APU.Pulse1.NR12 = (value >> 8)
+                If off = &H62 AndAlso APU IsNot Nothing Then
+                    APU.Pulse1.NR11 = value
+                    APU.Pulse1.NR12 = (value >> 8)
+                    If (value And &HF800US) = 0 Then APU.Pulse1.Enable = False
+                End If
                 If off = &H64 Then
                     If APU IsNot Nothing Then
                         APU.Pulse1.NR13 = value
                         APU.Pulse1.NR14 = (value >> 8)
-                        If (value And &H8000) <> 0 Then APU.Pulse1.Trigger()
+                        If (value And &H8000) <> 0 AndAlso (IO(&H63) And &HF8) <> 0 Then APU.Pulse1.Trigger()
                     End If
                 End If
 
                 ' Pulse 2
-                If off = &H68 Then If APU IsNot Nothing Then APU.Pulse2.NR11 = value : APU.Pulse2.NR12 = (value >> 8)
+                If off = &H68 AndAlso APU IsNot Nothing Then
+                    APU.Pulse2.NR11 = value
+                    APU.Pulse2.NR12 = (value >> 8)
+                    If (value And &HF800US) = 0 Then APU.Pulse2.Enable = False
+                End If
                 If off = &H6C Then
                     If APU IsNot Nothing Then
                         APU.Pulse2.NR13 = value
                         APU.Pulse2.NR14 = (value >> 8)
-                        If (value And &H8000) <> 0 Then APU.Pulse2.Trigger()
+                        If (value And &H8000) <> 0 AndAlso (IO(&H69) And &HF8) <> 0 Then APU.Pulse2.Trigger()
                     End If
                 End If
 
                 ' Wave
-                If off = &H70 Then If APU IsNot Nothing Then APU.Wave.NR30 = value
+                If off = &H70 AndAlso APU IsNot Nothing Then
+                    APU.Wave.NR30 = value
+                    If (value And &H80US) = 0 Then APU.Wave.Enable = False
+                End If
                 If off = &H72 Then If APU IsNot Nothing Then APU.Wave.NR31 = value : APU.Wave.NR32 = (value >> 8)
                 If off = &H74 Then
                     If APU IsNot Nothing Then
                         APU.Wave.NR33 = value
                         APU.Wave.NR34 = (value >> 8)
-                        If (value And &H8000) <> 0 Then APU.Wave.Trigger()
+                        If (value And &H8000) <> 0 AndAlso (IO(&H70) And &H80) <> 0 Then APU.Wave.Trigger()
                     End If
                 End If
 
                 ' Noise
-                If off = &H78 Then If APU IsNot Nothing Then APU.Noise.NR41 = value : APU.Noise.NR42 = (value >> 8)
-                If off = &H7A Then
+                If off = &H78 AndAlso APU IsNot Nothing Then
+                    APU.Noise.NR41 = value
+                    APU.Noise.NR42 = (value >> 8)
+                    If (value And &HF800US) = 0 Then APU.Noise.Enable = False
+                End If
+                If off = &H7C Then
                     If APU IsNot Nothing Then
                         APU.Noise.NR43 = value
                         APU.Noise.NR44 = (value >> 8)
-                        If (value And &H8000) <> 0 Then APU.Noise.Trigger()
+                        If (value And &H8000) <> 0 AndAlso (IO(&H79) And &HF8) <> 0 Then APU.Noise.Trigger()
                     End If
                 End If
 
@@ -171,18 +181,12 @@ Partial Public Class GBACore
             Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1
             Case &H6 : Dim a = CInt(address And &H1FFFF) : If a >= 98304 Then a -= 32768
                 VRAM(a) = b0 : VRAM(a + 1) = b1
-            Case &H7 : Dim a = CInt(address And &H3FF) : OAM(a) = b0 : OAM(a + 1) = b1
-            Case &HE
-                If CartBackupType = BackupMediaType.SRAM Then
-                    SRAM(CInt(address And &H7FFF)) = b0
-                    BatteryModified = True
-                End If
+            Case &H7 : Dim a = CInt(address And &H3FF) : oamDirty = True : OAM(a) = b0 : OAM(a + 1) = b1
         End Select
     End Sub
 
     Public Sub Write16(address As UInteger, value As UShort)
         OpenBus = CUInt(value) Or (CUInt(value) << 16)
-        If (address >> 24) = 4 Then IOOpenBus = OpenBus
         InternalWrite16(address, value)
     End Sub
 
@@ -197,7 +201,19 @@ Partial Public Class GBACore
                     MemCtrl = (MemCtrl And Not (255UI << shift)) Or (CUInt(value) << shift)
                     Return
                 End If
-                Dim off = ioOff And &H3FF
+                Dim off = CInt(address And &HFFFFFFUI)
+                If off >= IO.Length Then Return
+                If (off And Not 1) = &H204 OrElse (off >= &H100 AndAlso off <= &H10F) Then
+                    Dim prev As UShort = WaitCnt
+                    If off < &H110 Then
+                        Dim i = (off - &H100) \ 4
+                        prev = If((off And 2) = 0, TM_Reload(i), TM_Control(i))
+                    End If
+                    Dim combined = If((off And 1) = 0, (prev And &HFF00US) Or value,
+                                      (prev And &HFFUS) Or (CUShort(value) << 8))
+                    InternalWrite16(address, CUShort(combined))
+                    Return
+                End If
                 If off = &H301 AndAlso (value = &H80 OrElse value = &H0) Then IsHalted = True
 
                 If off >= &H90 AndAlso off <= &H9F Then
@@ -219,7 +235,7 @@ Partial Public Class GBACore
                 a = a And Not 1
                 VRAM(a) = value : VRAM(a + 1) = value
             Case &H7 : Return ' Scritture 8-bit su OAM vengono ignorate
-            Case &HE
+            Case &HE, &HF
                 Dim a = CInt(address And &HFFFF)
                 If CartBackupType = BackupMediaType.SRAM Then
                     SRAM(a And &H7FFF) = value
@@ -269,7 +285,6 @@ Partial Public Class GBACore
     End Sub
     Public Sub Write8(address As UInteger, value As Byte)
         OpenBus = CUInt(value) Or (CUInt(value) << 8) Or (CUInt(value) << 16) Or (CUInt(value) << 24)
-        If (address >> 24) = 4 Then IOOpenBus = OpenBus
         InternalWrite8(address, value)
     End Sub
 End Class

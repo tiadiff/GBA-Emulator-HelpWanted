@@ -1,4 +1,40 @@
 Partial Public Class GBACore
+    ' Il rendering è differito al VBlank, ma la palette può cambiare a ogni riga.
+    Private ReadOnly linePalettes(160 * 1024 - 1) As Byte
+    Private ReadOnly bgHistory(1) As UShort
+
+    Private Function LineColor(y As Integer, offset As Integer) As UShort
+        Dim address = y * 1024 + offset
+        Return CUShort(linePalettes(address) Or (CUShort(linePalettes(address + 1)) << 8))
+    End Function
+
+    ' La valutazione OBJ avviene sulla riga precedente. Raggruppiamo le righe
+    ' consecutive con la stessa OAM: normalmente basta una copia per frame.
+    Private ReadOnly oamSnapshots(159)() As Byte
+    Private ReadOnly oamStart(160) As Integer
+    Private oamBands As Integer
+    Private oamDirty As Boolean
+
+    Private Sub LatchSprites(y As Integer)
+        If y = 0 Then oamBands = 0
+        If oamBands <> 0 AndAlso Not oamDirty Then Return
+        If oamSnapshots(oamBands) Is Nothing Then oamSnapshots(oamBands) = New Byte(1023) {}
+        Array.Copy(OAM, oamSnapshots(oamBands), OAM.Length)
+        oamStart(oamBands) = y
+        oamBands += 1
+        oamStart(oamBands) = 160
+        oamDirty = False
+    End Sub
+
+    Private Sub ResetLineCaches()
+        LatchSprites(0)
+        For y = 0 To 159
+            Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
+        Next
+        bgHistory(0) = ReadIO16(0)
+        bgHistory(1) = bgHistory(0)
+    End Sub
+
     Private Sub ReloadBGAffineRegisters()
         Dim x32_2 = CUInt(IO(&H28)) Or (CUInt(IO(&H29)) << 8) Or (CUInt(IO(&H2A)) << 16) Or (CUInt(IO(&H2B)) << 24)
         BG2InternalX = CInt(If((x32_2 And &H8000000UI) <> 0, x32_2 Or &HF0000000UI, x32_2 And &HFFFFFFFUI))
@@ -45,7 +81,12 @@ Partial Public Class GBACore
         WININ_Line(y) = CUShort(IO(&H48) Or (CUShort(IO(&H49)) << 8))
         WINOUT_Line(y) = CUShort(IO(&H4A) Or (CUShort(IO(&H4B)) << 8))
         MOSAIC_Line(y) = CUShort(IO(&H4C) Or (CUShort(IO(&H4D)) << 8))
-        DISPCNT_Line(y) = CUShort(IO(&H0) Or (CUShort(IO(&H1)) << 8))
+        Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
+        ' L'abilitazione BG richiede due linee, la disabilitazione è immediata.
+        Dim display = ReadIO16(0)
+        DISPCNT_Line(y) = display And (&HF0FFUS Or (bgHistory(0) And bgHistory(1)))
+        bgHistory(0) = bgHistory(1)
+        bgHistory(1) = display
         
         BG0CNT_Line(y) = CUShort(IO(&H8) Or (CUShort(IO(&H9)) << 8))
         BG1CNT_Line(y) = CUShort(IO(&HA) Or (CUShort(IO(&HB)) << 8))

@@ -12,5 +12,6 @@ packages/
 *.gba
 *.sav
 *.bios
-gba_bios.bin
+gba_bios*.bin
+*.st[1-9]
 config.json

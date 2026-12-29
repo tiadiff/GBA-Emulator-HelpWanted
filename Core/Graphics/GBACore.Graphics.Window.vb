@@ -13,7 +13,10 @@ Partial Public Class GBACore
         Next
 
         If anyObjWin Then
-            BuildObjWindowPixels()
+            Array.Clear(ObjWinPixelsCache)
+            For band = 0 To oamBands - 1
+                BuildObjWindowPixels(oamSnapshots(band), oamStart(band), oamStart(band + 1))
+            Next
         End If
 
         For y = 0 To 159
@@ -63,8 +66,7 @@ Partial Public Class GBACore
         Next
     End Sub
 
-    Private Sub BuildObjWindowPixels()
-        Array.Clear(ObjWinPixelsCache, 0, 38400)
+    Private Sub BuildObjWindowPixels(spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
         
         Dim sprSizes(,,) As Integer = {
             {{8, 8}, {16, 16}, {32, 32}, {64, 64}},   
@@ -73,9 +75,9 @@ Partial Public Class GBACore
         }
         For i = 127 To 0 Step -1
             Dim addr = i * 8
-            Dim a0 = CUShort(OAM(addr) Or (CUShort(OAM(addr + 1)) << 8))
-            Dim a1 = CUShort(OAM(addr + 2) Or (CUShort(OAM(addr + 3)) << 8))
-            Dim a2 = CUShort(OAM(addr + 4) Or (CUShort(OAM(addr + 5)) << 8))
+            Dim a0 = CUShort(spriteMemory(addr) Or (CUShort(spriteMemory(addr + 1)) << 8))
+            Dim a1 = CUShort(spriteMemory(addr + 2) Or (CUShort(spriteMemory(addr + 3)) << 8))
+            Dim a2 = CUShort(spriteMemory(addr + 4) Or (CUShort(spriteMemory(addr + 5)) << 8))
 
             Dim isAffine = (a0 And &H100) <> 0
             Dim isDouble = isAffine AndAlso (a0 And &H200) <> 0
@@ -110,15 +112,15 @@ Partial Public Class GBACore
             If isAffine Then
                 Dim paramIdx = (a1 >> 9) And 31
                 Dim pBase = paramIdx * 32
-                pa = CShort(OAM(pBase + 6) Or (CUShort(OAM(pBase + 7)) << 8))
-                pb = CShort(OAM(pBase + 14) Or (CUShort(OAM(pBase + 15)) << 8))
-                pc = CShort(OAM(pBase + 22) Or (CUShort(OAM(pBase + 23)) << 8))
-                pd = CShort(OAM(pBase + 30) Or (CUShort(OAM(pBase + 31)) << 8))
+                pa = CShort(spriteMemory(pBase + 6) Or (CUShort(spriteMemory(pBase + 7)) << 8))
+                pb = CShort(spriteMemory(pBase + 14) Or (CUShort(spriteMemory(pBase + 15)) << 8))
+                pc = CShort(spriteMemory(pBase + 22) Or (CUShort(spriteMemory(pBase + 23)) << 8))
+                pd = CShort(spriteMemory(pBase + 30) Or (CUShort(spriteMemory(pBase + 31)) << 8))
             End If
 
             For py = 0 To drawH - 1
                 Dim yD = (y + py) And 255
-                If yD >= 160 Then Continue For
+                If yD < firstLine OrElse yD >= endLine Then Continue For
 
                 Dim dispCntLine = DISPCNT_Line(yD)
                 Dim bgMode = dispCntLine And 7

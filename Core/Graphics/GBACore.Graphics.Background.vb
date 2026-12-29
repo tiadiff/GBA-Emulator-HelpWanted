@@ -80,7 +80,7 @@ Partial Public Class GBACore
 
                 If cIdx <> 0 Then
                     Dim pAddr As Integer = If(is8bpp, cIdx * 2, (palIdx * 32) + (cIdx * 2))
-                    Dim col = CUShort(PaletteRAM(pAddr) Or (CUShort(PaletteRAM(pAddr + 1)) << 8))
+                    Dim col = LineColor(scn_y, pAddr)
                     FramePixels(scn_y * 240 + scn_x) = GBAtoARGB(col)
                 End If
             Next
@@ -159,7 +159,7 @@ Partial Public Class GBACore
                 Dim cIdx = VRAM((tileAddr + (pyIdx * 8) + pxIdx) And &HFFFF)
 
                 If cIdx <> 0 Then
-                    Dim col = CUShort(PaletteRAM(cIdx * 2) Or (CUShort(PaletteRAM(cIdx * 2 + 1)) << 8))
+                    Dim col = LineColor(scn_y, cIdx * 2)
                     FramePixels(scn_y * 240 + scn_x) = GBAtoARGB(col)
                 End If
             Next
@@ -218,7 +218,7 @@ Partial Public Class GBACore
                     Dim palIdx = VRAM(baseOffset + pY * 240 + pX)
                     If palIdx > 0 Then
                         Dim colAddr = palIdx * 2
-                        Dim col = CUShort(PaletteRAM(colAddr) Or (CUShort(PaletteRAM(colAddr + 1)) << 8))
+                        Dim col = LineColor(scn_y, colAddr)
                         FramePixels(scn_y * 240 + scn_x) = GBAtoARGB(col)
                     End If
                 ElseIf mode = 5 Then

@@ -1,12 +1,26 @@
 Partial Public Class GBACore
-    Public Function StepCycle() As Boolean
-        Dim frameReady As Boolean = False
-        If Not IsRunning Then Return frameReady
+    Private Const LineClocks As Integer = 1232
+    Private Const HBlankStart As Integer = 1006
+    ' La transizione LCD avvia subito l'arbitraggio DMA. La richiesta di IRQ
+    ' attraversa invece il registro LCD e poi IF prima di raggiungere la CPU.
+    Private Const LcdIrqDelay As Integer = 2
+    Private lcdIrqMask As Integer
+    Private lcdIrqAt As Long
+    Private Const IrqLatency As Integer = 3
+    Private Const HaltWakeClocks As Integer = 3
+    Private masterClock As Long
+    Private irqReady As Long = Long.MaxValue
+    Private frameReady As Boolean
 
-        Dim IE = Read16(&H4000200)
-        Dim IF_reg_check = Read16(&H4000202)
-        If (IE And IF_reg_check) <> 0 Then IsHalted = False
-        Dim triggerIF As UShort = 0
+    Public ReadOnly Property TotalCycles As Long
+        Get
+            Return masterClock
+        End Get
+    End Property
+
+    Public Function StepCycle() As Boolean
+        If Not IsRunning Then Return False
+        frameReady = False
 
         If Not IsHalted Then
             ExePC = R(15)
@@ -43,116 +57,135 @@ Partial Public Class GBACore
                 Return False
             End If
 
+            ' Uscendo dal BIOS le letture protette vedono l'ultima parola in prefetch.
+            If pipelineEmpty Then RefillPipeline()
+            nextDataAddress = UInteger.MaxValue
+            loadPending = False
+            If ExePC < &H4000 Then biosLatch = PrefetchBus()
             If ThumbMode Then
                 ExePC = ExePC And Not 1UI
+                FetchCycles(ExePC + 4UI, False)
                 Dim opcode = Read16(ExePC)
                 LastPCs(LogIndex) = ExePC : LastOpcodes(LogIndex) = opcode : LogIndex = (LogIndex + 1) Mod 500
-                R(15) = ExePC + 2
+                UserRegs(15) = ExePC + 2UI
 
                 ExecuteThumb(opcode)
             Else
                 ExePC = ExePC And Not 3UI
+                FetchCycles(ExePC + 8UI, True)
                 Dim opcode = Read32(ExePC)
                 LastPCs(LogIndex) = ExePC : LastOpcodes(LogIndex) = opcode : LogIndex = (LogIndex + 1) Mod 500
-                R(15) = ExePC + 4
+                UserRegs(15) = ExePC + 4UI
 
                 If CheckCondition(opcode >> 28) Then ExecuteARM(opcode)
             End If
+            If loadPending Then InternalCycles(1)
+            If pipelineEmpty Then RefillPipeline()
+        Else
+            ' In HALT le periferiche restano attive, la CPU non effettua fetch.
+            AdvanceHardware(1)
         End If
 
-        Dim cyclesTaken As Integer = If(ThumbMode, 2, 3)
-        CycleCount += cyclesTaken
-        If APU IsNot Nothing Then APU.StepAPU(cyclesTaken)
-        TickTimers(cyclesTaken)
+        If dmaQueued <> 0 Then ServiceDMA()
+        PollInterrupts()
+        Return frameReady
+    End Function
 
-        Dim dispStat = Read16(&H4000004)
+    Private Function PendingInterrupts() As Integer
+        Return (CInt(IO(&H200)) And IO(&H202)) Or ((CInt(IO(&H201)) And IO(&H203) And &H3F) << 8)
+    End Function
 
-        Dim oldCycles = CycleCount - cyclesTaken
-        While oldCycles < CycleCount
-            If oldCycles < 960 AndAlso CycleCount >= 960 Then
-                If InternalVCount >= 0 AndAlso InternalVCount < 160 Then
-                    IncrementBGAffineRegisters()
-                End If
-                If (dispStat And &H10) <> 0 Then triggerIF = triggerIF Or 2US
-                CheckPendingDMAs(2)
+    Private Sub RequestInterrupt(mask As Integer, atClock As Long)
+        IO(&H202) = IO(&H202) Or CByte(mask And &HFF)
+        IO(&H203) = IO(&H203) Or CByte(mask >> 8)
+        If (IO(&H208) And 1) <> 0 AndAlso (PendingInterrupts() And mask) <> 0 Then
+            irqReady = Math.Min(irqReady, atClock + IrqLatency)
+        End If
+    End Sub
+
+    Private Sub QueueLcdInterrupt(mask As Integer)
+        lcdIrqMask = lcdIrqMask Or mask
+        lcdIrqAt = masterClock + LcdIrqDelay
+    End Sub
+
+    Private Sub PollInterrupts()
+        Dim pending = PendingInterrupts()
+        If IsHalted AndAlso pending <> 0 Then
+            ' La riattivazione dipende da IE/IF anche quando IME è spento.
+            ' Non eseguire istruzioni nel tempo di risveglio.
+            IsHalted = False
+            AdvanceHardware(HaltWakeClocks)
+        End If
+        If pending = 0 OrElse (IO(&H208) And 1) = 0 Then
+            irqReady = Long.MaxValue
+            Return
+        End If
+        If irqReady = Long.MaxValue Then irqReady = masterClock + IrqLatency
+        If masterClock < irqReady OrElse (CPSR And &H80UI) <> 0 Then Return
+
+        ' Un IRQ viene accettato soltanto al confine tra istruzioni.
+        Dim oldCPSR = CPSR
+        FetchCycles(R(15) + If(ThumbMode, 4UI, 8UI), Not ThumbMode)
+        CPSR = (oldCPSR And Not &H3FUI) Or &H92UI
+        SPSR = oldCPSR
+        R(14) = R(15) + 4UI
+        R(15) = &H18
+        ExePC = &H18
+        RefillPipeline()
+    End Sub
+
+    ' Un accesso può attraversare l'inizio di HBlank o una nuova linea.
+    ' Spezzarlo mantiene timer, video e audio sulla stessa linea temporale.
+    Private Sub AdvanceHardware(clocks As Integer)
+        While clocks > 0
+            Dim boundary = If(CycleCount < HBlankStart, HBlankStart, LineClocks)
+            Dim elapsed = Math.Min(clocks, boundary - CycleCount)
+            masterClock += elapsed
+            CycleCount += elapsed
+            clocks -= elapsed
+            If APU IsNot Nothing Then APU.StepAPU(elapsed)
+            TickTimers(elapsed)
+            If lcdIrqMask <> 0 AndAlso masterClock >= lcdIrqAt Then
+                RequestInterrupt(lcdIrqMask, lcdIrqAt)
+                lcdIrqMask = 0
             End If
-
-            If CycleCount >= 1232 Then
-                CycleCount -= 1232
-                oldCycles -= 1232
-                InternalVCount += 1
-                If InternalVCount > 227 Then InternalVCount = 0
-                IO(6) = CByte(InternalVCount And &HFF)
-                IO(7) = CByte(InternalVCount >> 8)
-                
+            If CycleCount = HBlankStart Then
+                IO(4) = IO(4) Or CByte(2)
+                If (IO(4) And &H10) <> 0 Then QueueLcdInterrupt(2)
+                If InternalVCount = 227 Then
+                    LatchSprites(0)
+                ElseIf InternalVCount < 159 Then
+                    LatchSprites(InternalVCount + 1)
+                End If
+                If InternalVCount < 160 Then
+                    IncrementBGAffineRegisters()
+                    CheckPendingDMAs(2)
+                End If
+            ElseIf CycleCount = LineClocks Then
+                CycleCount = 0
+                InternalVCount = (InternalVCount + 1) Mod 228
+                IO(6) = CByte(InternalVCount)
+                IO(4) = IO(4) And CByte(&H38)
+                If InternalVCount >= 160 AndAlso InternalVCount < 227 Then IO(4) = IO(4) Or CByte(1)
+                If InternalVCount = IO(5) Then
+                    IO(4) = IO(4) Or CByte(4)
+                    If (IO(4) And &H20) <> 0 Then QueueLcdInterrupt(4)
+                End If
                 If InternalVCount = 160 Then
                     frameReady = True
                     ReloadBGAffineRegisters()
-                    If (dispStat And &H8) <> 0 Then triggerIF = triggerIF Or 1US
+                    If (IO(4) And 8) <> 0 Then QueueLcdInterrupt(1)
                     CheckPendingDMAs(1)
-                    
-                    For ch = 0 To 3
-                        Dim ctrlOff = &HBA + (ch * 12)
-                        Dim ctrl = CUShort(IO(ctrlOff) Or (CUShort(IO(ctrlOff + 1)) << 8))
-                        If (ctrl And &H8000) <> 0 AndAlso ((ctrl >> 12) And 3) = 2 Then
-                            Dim clr = CUShort(ctrl And &H7FFF)
-                            IO(ctrlOff) = CByte(clr And &HFF)
-                            IO(ctrlOff + 1) = CByte((clr >> 8) And &HFF)
-                        End If
-                    Next
-                End If
-
-                If InternalVCount = (dispStat >> 8) Then
-                    If (dispStat And &H20) <> 0 Then triggerIF = triggerIF Or 4US
-                End If
-                
-                If InternalVCount >= 0 AndAlso InternalVCount < 160 Then
+                ElseIf InternalVCount < 160 Then
                     SaveLineState(InternalVCount)
                 End If
-            Else
-                Exit While
+                If InternalVCount >= 160 Then
+                    bgHistory(0) = bgHistory(1)
+                    bgHistory(1) = ReadIO16(0)
+                End If
             End If
         End While
-
-        Dim isVBlank = InternalVCount >= 160 AndAlso InternalVCount < 227
-        If isVBlank Then dispStat = dispStat Or 1US Else dispStat = dispStat And Not 1US
-        Dim scanCycles = CycleCount Mod 1232
-        If scanCycles >= 960 Then dispStat = dispStat Or 2US Else dispStat = dispStat And Not 2US
-        Dim vMatch = (InternalVCount = (dispStat >> 8))
-        If vMatch Then dispStat = dispStat Or 4US Else dispStat = dispStat And Not 4US
-
-        Dim oldDispStat = Read16(&H4000004)
-        dispStat = (oldDispStat And &HFF8) Or (dispStat And 7US)
-        IO(4) = CByte(dispStat And &HFF)
-        IO(5) = CByte(dispStat >> 8)
-
-        If triggerIF <> 0 Then
-            Dim currentIF = Read16(&H4000202)
-            currentIF = currentIF Or triggerIF
-            IO(&H202) = CByte(currentIF And &HFF)
-            IO(&H203) = CByte(currentIF >> 8)
-        End If
-
-        Dim IME = (Read16(&H4000208) And 1) <> 0
-        IE = Read16(&H4000200)
-        IF_reg_check = Read16(&H4000202)
-        Dim cpsrIrqEnabled = (CPSR And &H80UI) = 0
-
-        If IME AndAlso (IE And IF_reg_check) <> 0 AndAlso cpsrIrqEnabled Then
-            Dim oldCPSR = CPSR
-            CPSR = (CPSR And Not &H1FUI) Or &H12UI ' IRQ mode
-            CPSR = CPSR Or &H80UI ' Disable IRQ
-            SPSR = oldCPSR
-            
-            R(14) = R(15) + 4
-
-            ThumbMode = False
-            R(15) = &H18
-            ExePC = &H18
-
-        End If
-        Return frameReady
-    End Function
+    End Sub
 
     Private Sub ResetCPU()
         Array.Clear(UserRegs, 0, UserRegs.Length)

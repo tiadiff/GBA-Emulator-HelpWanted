@@ -6,7 +6,7 @@ Partial Public Class GBACore
 
 
         If (op And &H0F000000) = &H0F000000 Then 
-            HandleSWI(CInt(op And &HFFFFFF)) 
+            HandleSWI(CInt((op >> 16) And &HFFUI))
             Return
         End If
 
@@ -54,21 +54,38 @@ Partial Public Class GBACore
         If (op And &H0FC000F0) = &H00000090 Then ' MUL / MLA
             Dim rd = CInt((op >> 16) And &HF) : Dim rn = CInt((op >> 12) And &HF)
             Dim rs = CInt((op >> 8) And &HF) : Dim rm = CInt(op And &HF)
-            Dim res = R(rm) * R(rs)
-            If (op And &H200000) <> 0 Then res += R(rn)
+            Dim iterations = MultiplyIterations(R(rs))
+            Dim accumulate = (op And &H200000) <> 0
+            InternalCycles(iterations + If(accumulate, 1, 0))
+            Dim addend = If(accumulate, R(rn), 0UI)
+            Dim res = R(rm) * R(rs) + addend
+            If (op And &H100000) <> 0 Then
+                Dim carry = MultiplyCarry(R(rm), R(rs), addend, iterations, False, True)
+                SetFlags(res, carryOut:=If(carry, 1, 0))
+            End If
             R(rd) = res
-            If (op And &H100000) <> 0 Then CPSR = (CPSR And Not &HC0000000UI) Or If((res And &H80000000UI) <> 0, &H80000000UI, 0UI) Or If(res = 0, &H40000000UI, 0UI)
             Return
         End If
 
         If (op And &H0F8000F0) = &H00800090 Then ' MULL / MLAL
-            Dim rdHi = CInt((op >> 16) And &HF) : Dim rdLo = CInt((op >> 12) And &HF)
-            Dim rs = CInt((op >> 8) And &HF) : Dim rm = CInt(op And &HF)
-            Dim res64 As ULong
-            If (op And &H400000) <> 0 Then res64 = CULng(CLng(CInt(R(rm))) * CLng(CInt(R(rs)))) Else res64 = CULng(R(rm)) * CULng(R(rs))
-            If (op And &H200000) <> 0 Then res64 += CULng(R(rdLo)) Or (CULng(R(rdHi)) << 32)
-            R(rdLo) = CUInt(res64 And &HFFFFFFFFUL) : R(rdHi) = CUInt((res64 >> 32) And &HFFFFFFFFUL)
-            If (op And &H100000) <> 0 Then CPSR = (CPSR And Not &HC0000000UI) Or If((res64 And &H8000000000000000UL) <> 0, &H80000000UI, 0UI) Or If(res64 = 0, &H40000000UI, 0UI)
+            Dim rdHi = CInt((op >> 16) And &HF)
+            Dim rdLo = CInt((op >> 12) And &HF)
+            Dim rs = CInt((op >> 8) And &HF)
+            Dim rm = CInt(op And &HF)
+            Dim signedOp = (op And &H400000) <> 0
+            Dim accumulate = (op And &H200000) <> 0
+            Dim iterations = MultiplyIterations(R(rs), Not signedOp)
+            InternalCycles(iterations + If(accumulate, 2, 1))
+            Dim addend = If(accumulate, CULng(R(rdLo)) Or (CULng(R(rdHi)) << 32), 0UL)
+            Dim res64 = If(signedOp, CULng(CLng(CInt(R(rm))) * CLng(CInt(R(rs)))),
+                           CULng(R(rm)) * CULng(R(rs))) + addend
+            If (op And &H100000) <> 0 Then
+                Dim carry = MultiplyCarry(R(rm), R(rs), addend, iterations, True, signedOp)
+                CPSR = (CPSR And &H1FFFFFFFUI) Or (CUInt(res64 >> 32) And &H80000000UI) Or
+                       If(res64 = 0, &H40000000UI, 0UI) Or If(carry, &H20000000UI, 0UI)
+            End If
+            R(rdLo) = CUInt(res64 And &HFFFFFFFFUL)
+            R(rdHi) = CUInt(res64 >> 32)
             Return
         End If
 
@@ -76,9 +93,9 @@ Partial Public Class GBACore
             Dim rn = CInt((op >> 16) And &HF) : Dim rd = CInt((op >> 12) And &HF) : Dim rm = CInt(op And &HF)
             Dim addr = R(rn)
             If (op And &H400000) <> 0 Then
-                Dim t = Read8(addr) : Write8(addr, CByte(R(rm) And &HFF)) : R(rd) = t
+                Dim t = CpuRead8(addr) : CpuWrite8(addr, CByte(R(rm) And &HFF)) : R(rd) = t
             Else
-                Dim t = Read32(addr) : Write32(addr, R(rm)) : R(rd) = t
+                Dim t = CpuRead32(addr) : CpuWrite32(addr, R(rm)) : R(rd) = t
             End If
             Return
         End If
@@ -106,6 +123,7 @@ Partial Public Class GBACore
                     amt = CInt((op >> 7) And 31)
                     ShiftC(valRm, sh, amt, carryOut, op2)
                 Else
+                    InternalCycles(1) ' Shift specificato da registro
                     amt = CInt(R(CInt((op >> 8) And &HF)) And &HFF)
                     If amt = 0 Then op2 = valRm Else ShiftC(valRm, sh, amt, carryOut, op2)
                 End If
@@ -184,14 +202,14 @@ Partial Public Class GBACore
         Dim tempLoad As UInteger = 0
         If L Then
             If B Then
-                tempLoad = Read8(eff)
+                tempLoad = CpuRead8(eff)
             Else
-                tempLoad = Read32(eff)
+                tempLoad = CpuRead32(eff)
             End If
         End If
 
         If Not L Then
-            If B Then Write8(eff, CByte(R(rd))) Else Write32(eff, If(rd = 15, GetR15() + 4, R(rd)))
+            If B Then CpuWrite8(eff, CByte(R(rd))) Else CpuWrite32(eff, If(rd = 15, GetR15() + 4, R(rd)))
         End If
 
         If Not P Or W Then R(rn) = If(U, addr + off, addr - off)
@@ -218,11 +236,11 @@ Partial Public Class GBACore
         Dim tempLoad As UInteger = 0
 
         If L Then
-            If type = 1 Then tempLoad = Read16(eff)
-            If type = 2 Then tempLoad = CUInt(CSByte(Read8(eff)))
-            If type = 3 Then tempLoad = CUInt(CShort(Read16(eff)))
+            If type = 1 Then tempLoad = LoadHalfword(eff)
+            If type = 2 Then tempLoad = CUInt(CSByte(CpuRead8(eff)))
+            If type = 3 Then tempLoad = LoadSignedHalfword(eff)
         Else
-            Write16(eff, CUShort(If(rd = 15, GetR15() + 4, R(rd))))
+            CpuWrite16(eff, CUShort(If(rd = 15, GetR15() + 4, R(rd))))
         End If
 
         If Not P Or W Then R(rn) = If(U, addr + off, addr - off)
@@ -240,7 +258,7 @@ Partial Public Class GBACore
         Dim P = (op And &H1000000) <> 0 : Dim U = (op And &H800000) <> 0 : Dim W = (op And &H200000) <> 0 : Dim L = (op And &H100000) <> 0
         Dim S = (op And &H400000) <> 0
         Dim rn = CInt((op >> 16) And &HF) : Dim lst = op And &HFFFF
-        Dim addr = R(rn) And Not 3UI : Dim cnt = 0 : Dim t = lst
+        Dim addr = R(rn) : Dim cnt = 0 : Dim t = lst
         While t > 0 : If (t And 1) Then cnt += 1
             t >>= 1 : End While
         Dim start = addr
@@ -257,7 +275,7 @@ Partial Public Class GBACore
         For i = 0 To 15
             If (lst And (1 << i)) <> 0 Then
                 If L Then 
-                    Dim val = Read32(cur)
+                    Dim val = LoadBlockWord(cur)
                     If S AndAlso (lst And &H8000) = 0 Then
                         UserRegs(i) = val
                     Else
@@ -271,7 +289,7 @@ Partial Public Class GBACore
                         val = If(i = 15, GetR15() + 4, R(i))
                     End If
                     If i = rn AndAlso W AndAlso isFirst Then val = oldRn
-                    Write32(cur, val)
+                    CpuWrite32(cur, val)
                 End If
                 cur += 4
                 isFirst = False

@@ -135,6 +135,27 @@ Public Class Form1
         ApplySettings()
     End Sub
 
+    ' Avvio di una ROM diagnostica senza leggere o riscrivere i salvataggi dell'utente.
+    ' Come nel runner, il BIOS opzionale gestisce IRQ e SWI dopo il boot diretto.
+    Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
+        Dim args = Environment.GetCommandLineArgs()
+        If args.Length < 2 OrElse args(1) <> "--test-rom" Then Return
+        If args.Length < 3 OrElse args.Length > 4 Then
+            StatusLabelStatus.Text = "Uso: --test-rom <ROM> [BIOS]"
+            Return
+        End If
+        Try
+            Emulator.LoadTestROM(args(2), If(args.Length = 4, args(3), Nothing))
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is IO.InvalidDataException OrElse TypeOf ex Is UnauthorizedAccessException
+            StatusLabelStatus.Text = ex.Message
+            Return
+        End Try
+        Text = $"VB-GBA  |  {IO.Path.GetFileName(args(2))}  |  Test"
+        StatusLabelStatus.Text = If(Emulator.UseBIOS, "Test · BIOS", "Test · HLE")
+        SetWindowScale(3)
+        ResumeEmulation()
+    End Sub
+
     Private Sub InitializeSaveStates()
         For i As Integer = 1 To 9
             Dim slotNum As Integer = i
