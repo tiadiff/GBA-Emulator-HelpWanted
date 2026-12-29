@@ -193,6 +193,15 @@ Partial Public Class GBACore
                 boundary = LineClocks
             End If
             Dim elapsed = Math.Min(clocks, boundary - CycleCount)
+            ' L'unità OBJ inizia a preparare la prossima riga al clock 40.
+            ' Gli accessi CPU al registro sono esterni a questo intervallo.
+            If CycleCount < 40 AndAlso CycleCount + elapsed >= 40 Then
+                If InternalVCount = 227 Then
+                    LatchObjInterval(0)
+                ElseIf InternalVCount < 159 Then
+                    LatchObjInterval(InternalVCount + 1)
+                End If
+            End If
             masterClock += elapsed
             CycleCount += elapsed
             clocks -= elapsed

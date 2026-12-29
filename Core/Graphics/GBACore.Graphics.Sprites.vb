@@ -2,61 +2,47 @@ Imports System.Drawing
 Imports System.Runtime.InteropServices
 
 Partial Public Class GBACore
-    Private Sub EvaluateSpriteLimits(spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
-        Dim cyclesPerLine(159) As Integer
+    ' Tempi in slot di 2 clock, relativi all'avvio della valutazione per una riga.
+    ' Calendario a eventi per due unità in parallelo: OAM identifica il prossimo
+    ' oggetto mentre VRAM preleva la texture di quello già selezionato.
+    Private Structure ObjFetchLine
+        Public NextIndex As Integer
+        Public NextProbe As Integer
+        Public PixelsDoneAt As Integer
+    End Structure
 
-        Dim sprSizes(,,) As Integer = {
-            {{8, 8}, {16, 16}, {32, 32}, {64, 64}},   
-            {{16, 8}, {32, 8}, {32, 16}, {64, 32}},   
-            {{8, 16}, {8, 32}, {16, 32}, {32, 64}}    
-        }
-        
-        For i = 0 To 127
-            
-            Dim addr = i * 8
-            Dim a0 = CUShort(spriteMemory(addr) Or (CUShort(spriteMemory(addr + 1)) << 8))
-            Dim a1 = CUShort(spriteMemory(addr + 2) Or (CUShort(spriteMemory(addr + 3)) << 8))
-            
-            Dim isAffine = (a0 And &H100) <> 0
-            Dim isDouble = isAffine AndAlso (a0 And &H200) <> 0
-            Dim objDisable = Not isAffine AndAlso (a0 And &H200) <> 0
-            
-            ' Stima per oggetto intero, non pipeline OAM ciclo per ciclo. Uno
-            ' slot disabilitato non preleva i pixel della sua larghezza nominale.
-            If objDisable Then Continue For
+    Private Const ObjFullSlots As Integer = LineClocks \ 2
+    Private Const ObjShortSlots As Integer = 482 ' Finestra breve del modello di riferimento.
 
-            Dim shape = (a0 >> 14) And 3
-            Dim size = (a1 >> 14) And 3
-            If shape = 3 Then Continue For
-            
-            Dim w = sprSizes(shape, size, 0)
-            Dim h = sprSizes(shape, size, 1)
-            
-            Dim drawW = If(isDouble, w * 2, w)
-            Dim drawH = If(isDouble, h * 2, h)
-            
-            Dim objY = a0 And &HFF
-            Dim reqCycles As Integer = If(Not isAffine, drawW, 10 + drawW * 2)
+    Private Shared Function FetchStop(ByRef line As ObjFetchLine, index As Integer, affine As Boolean,
+                                      startX As Integer, width As Integer, deadline As Integer) As Integer
+        ' Gli indici saltati (disabilitati, fuori riga o fuori schermo a sinistra)
+        ' richiedono solo la lettura della prima coppia di attributi. La prima
+        ' lettura può sovrapporsi all'inizio del lavoro VRAM; la successiva al
+        ' suo ultimo slot. Si salta direttamente fra questi eventi.
+        Dim skipped = index - line.NextIndex
+        Dim inspect = line.NextProbe
+        If skipped <> 0 Then inspect = Math.Max(inspect + 1, line.PixelsDoneAt - 1) + skipped - 1
+        Dim attr2 = Math.Max(inspect + 1, line.PixelsDoneAt - 1)
+        Dim dispatch = attr2 + If(affine, 5, 1) ' Quattro letture della matrice se affine.
+        Dim firstPixel = dispatch + If(affine, 1, 0)
+        Dim perSlot = If(affine, 1, 2)
+        line.NextIndex = index + 1
+        line.NextProbe = dispatch
+        line.PixelsDoneAt = firstPixel + (width - startX) \ perSlot
+        ' Nessuno sprite successivo può recuperare gli slot di uno sprite troncato.
+        Dim slotsLeft = Math.Max(0, deadline - firstPixel)
+        Return Math.Min(width, startX + slotsLeft * perSlot)
+    End Function
 
-            For py = 0 To drawH - 1
-                Dim yD = (objY + py) And 255
-                If yD < firstLine OrElse yD >= endLine Then Continue For
+    Private Shared ReadOnly SpriteSizes(,,) As Integer = {
+        {{8, 8}, {16, 16}, {32, 32}, {64, 64}},
+        {{16, 8}, {32, 8}, {32, 16}, {64, 32}},
+        {{8, 16}, {8, 32}, {16, 32}, {32, 64}}
+    }
 
-                Dim maxCycles = If((DISPCNT_Line(yD) And &H20) <> 0, 954, 1210)
-                If cyclesPerLine(yD) + reqCycles <= maxCycles Then
-                    cyclesPerLine(yD) += reqCycles
-                    SpriteVisibleMask(i, yD) = True
-                End If
-            Next
-        Next
-    End Sub
-
-    Private Sub RasterizeSprites(spriteMemory As Byte(), firstLine As Integer, endLine As Integer)
-        Dim sprSizes(,,) As Integer = {
-            {{8, 8}, {16, 16}, {32, 32}, {64, 64}},
-            {{16, 8}, {32, 8}, {32, 16}, {64, 32}},
-            {{8, 16}, {8, 32}, {16, 32}, {32, 64}}
-        }
+    Private Sub RasterizeSprites(spriteMemory As Byte(), firstLine As Integer, endLine As Integer,
+                                 fetch As ObjFetchLine(), limited As Boolean)
 
         ' L'OAM è esaminata dal primo oggetto all'ultimo. A pari priorità
         ' resta il primo colore; persino un texel trasparente di priorità più
@@ -79,7 +65,7 @@ Partial Public Class GBACore
             Dim sprPrio = (a2 >> 10) And 3
 
             Dim y = a0 And &HFF
-            Dim x = a1 And &H1FF : If x >= 256 Then x -= 512
+            Dim x = a1 And &H1FF : If x >= 240 Then x -= 512
 
             Dim tile = a2 And &H3FF
             Dim pal = (a2 >> 12) And &HF
@@ -94,11 +80,18 @@ Partial Public Class GBACore
             Dim size = (a1 >> 14) And 3
             If shape = 3 Then Continue For
 
-            Dim w = sprSizes(shape, size, 0)
-            Dim h = sprSizes(shape, size, 1)
+            Dim w = SpriteSizes(shape, size, 0)
+            Dim h = SpriteSizes(shape, size, 1)
 
             Dim drawW = If(isDouble, w * 2, w)
             Dim drawH = If(isDouble, h * 2, h)
+            ' A sinistra l'OBJ normale scarta coppie, l'affine pixel singoli.
+            ' La parte oltre il bordo destro di un oggetto ammesso occupa il bus.
+            Dim firstX = Math.Max(-x, 0)
+            If Not isAffine Then firstX = firstX And Not 1
+            If firstX >= drawW Then Continue For
+            Dim yEnd = (y + drawH) And 255
+            Dim yStart = If(yEnd < y, 0, y)
 
             Dim pa = 256, pb = 0, pc = 0, pd = 256
             If isAffine Then
@@ -110,14 +103,17 @@ Partial Public Class GBACore
                 pd = CShort(spriteMemory(pBase + 30) Or (CUShort(spriteMemory(pBase + 31)) << 8))
             End If
 
-            For py = 0 To drawH - 1
-                Dim yD = (y + py) And 255
-                If yD < firstLine OrElse yD >= endLine Then Continue For
-                
-                If ConfigManager.CurrentConfig.EnforceSpriteLimit AndAlso Not SpriteVisibleMask(i, yD) Then Continue For
+            For yD = Math.Max(firstLine, yStart) To Math.Min(endLine, yEnd) - 1
+                Dim py = (yD - y) And 255
                 Dim dispCntLine = DISPCNT_Line(yD)
                 If (dispCntLine And &H1000) = 0 Then Continue For
-                
+                Dim stopX = drawW
+                If limited Then
+                    Dim deadline = If((dispCntLine And &H20US) = 0, ObjFullSlots, ObjShortSlots)
+                    stopX = FetchStop(fetch(yD), i, isAffine, firstX, drawW, deadline)
+                    If stopX <= firstX Then Continue For
+                End If
+
                 Dim bgMode = dispCntLine And 7
                 If bgMode >= 3 AndAlso tile < 512 Then Continue For
                 
@@ -133,7 +129,7 @@ Partial Public Class GBACore
 
                 Dim m_py = If(objMosaic, Math.Max(0, py - (yD Mod objMosV)), py)
 
-                For px = 0 To drawW - 1
+                For px = firstX To Math.Min(stopX, 240 - x) - 1
                     Dim xD = x + px
                     If xD < 0 Or xD >= 240 Then Continue For
                     

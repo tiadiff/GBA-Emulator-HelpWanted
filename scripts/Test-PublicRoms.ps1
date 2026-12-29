@@ -1,7 +1,7 @@
 # Run from any directory on Windows with the .NET 8 SDK. With -Runner, validate
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
-param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms)
+param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -88,6 +88,17 @@ try {
         )
         Invoke-Check -Arguments @('--window-scenes') -RequiredLines @('Window compositor scenes: 20/20 (full analytical frames)')
     }
+    if ($IncludeSpriteFetch) {
+        Get-VerifiedInput 'https://github.com/mgba-emu/mgba/files/13465106/max_sprites.zip' `
+            'max-sprites.zip' 'e52019ca640b8e9f6d7843b6d095f2b16b9df35a5429c65fb9dfa472af9e01e6'
+        Expand-Rom 'max-sprites.zip' 'max_sprites.gba' 'max-sprites.gba' 99472
+        Invoke-Check -Arguments @('--max-sprites', (Join-Path $scratch 'max-sprites.gba')) `
+            -RequiredLines @('Max Sprites: reference frame and OAM toggle PASS')
+        Invoke-Check -Arguments @('--sprite-fetch') -RequiredLines @(
+            'OBJ fetch workloads: 18/18; unlimited controls: 18/18',
+            'Interval latch: 12/0/12 red pixels; restored frame identical; PASS'
+        )
+    }
     Invoke-Check -Arguments @($suite, 'all') -RequiredLines @('Automated checks: 6914/6914 (HLE)')
     Invoke-Check -Arguments @($suite, 'video') -RequiredLines @('Video comparisons: 5/5 (not part of ROM score)')
     Invoke-Check -Arguments @('--cartridge-roms', $scratch) -RequiredLines @(
@@ -119,6 +130,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeWindowRoms) {
             'Vulcalien OBJ windows: **64/64** priority settings, **2/2** brightness frames. Separate analytical scenes: **20/20**.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeSpriteFetch) {
+            'Max Sprites: published frame matched and OAM toggle passed. OBJ fetch: **18/18** limited and **18/18** unlimited workload controls; scanline/slot replay passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

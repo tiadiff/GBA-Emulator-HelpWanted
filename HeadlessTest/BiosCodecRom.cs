@@ -138,28 +138,7 @@ internal sealed class BiosCodecRom : GbaTestImage
 
     private static (byte[] Font, byte[] Map, byte[] Palette) Display()
     {
-        // Original 5x7 uppercase tile font; each hex byte is one five-pixel row.
-        const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-/";
-        string[] patterns = {
-            "0E11111F111111", "1E11111E11111E", "0F10101010100F", "1E11111111111E",
-            "1F10101E10101F", "1F10101E101010", "0F10101311110F", "1111111F111111",
-            "0E04040404040E", "0702020212120C", "11121418141211", "1010101010101F",
-            "111B1515111111", "11191915131311", "0E11111111110E", "1E11111E101010",
-            "0E11111115120D", "1E11111E141211", "0F10100E01011E", "1F040404040404",
-            "1111111111110E", "11111111110A04", "1111111515150A", "11110A040A1111",
-            "11110A04040404", "1F01020408101F", "0E11131519110E", "040C040404040E",
-            "0E11010204081F", "1E01010E01011E", "02060A121F0202", "1F10101E01011E",
-            "0E10101E11110E", "1F010204080808", "0E11110E11110E", "0E11110F01010E",
-            "00000000000C0C", "0000001F000000", "01020204080810"
-        };
-        byte[] font = new byte[128 * 32];
-        for (int i = 0; i < letters.Length; i++)
-        {
-            byte[] rows = Convert.FromHexString(patterns[i]);
-            for (int y = 0; y < 7; y++)
-            for (int x = 0; x < 5; x++)
-                if ((rows[y] & (16 >> x)) != 0) font[letters[i] * 32 + y * 4 + (x + 1) / 2] |= (byte)(1 << (4 * ((x + 1) % 2)));
-        }
+        byte[] font = TestFont();
         byte[] map = new byte[2048];
         void Text(int row, int col, string value)
         {

@@ -43,10 +43,10 @@ The [Windows HLE workflow](../.github/workflows/windows-hle.yml) builds the emul
 On Windows, with the .NET 8 SDK installed, run the same checks from the repository root:
 
 ```powershell
-.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms
+.\scripts\Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms -IncludeSpriteFetch
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. Omit all three for the HLE/RTC release; omit `-IncludeWindowRoms` for the Affine Atlas preview. Those downloads predate the respective commands. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. Omit all four optional switches for the HLE/RTC release; omit both `-IncludeWindowRoms` and `-IncludeSpriteFetch` for the Affine Atlas preview. Those downloads predate the respective commands. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -272,7 +272,7 @@ Source revision **after `vb-gba-affine-preview`**. A sprite in OBJ-window mode c
 
 The **two external ROMs** were published by Vulcalien with [the original priority observation (#2809)](https://github.com/mgba-emu/mgba/issues/2809) and [the brightness comparison (#3258)](https://github.com/mgba-emu/mgba/issues/3258). In the first ROM the runner advances using A presses and checks the actual BG/OAM priority registers on each page. It checks the 16×16 square and a two-pixel border, not a full-screen pass message. The four 4×4 holes are visible in the old HLE capture at `BG 0 / TEST 1 / MASK 0`. The corrected square is solid red (256 red pixels, up from 192). Under the published sprite-buffer rule, the outcome for *each* setting is computed from the priorities; these are not 64 individual physical captures. For the second ROM the runner checks **every pixel** in both orders, including the brightened area outside the smaller 2025 mask. Both ROMs were run with HLE and a local BIOS. The BIOS runs share the emulator's PPU and are not hardware measurements.
 
-The separate **20 analytical scenes** step the PPU on a silent core after configuring VRAM, OAM, palettes and registers via its bus. They cover normal, flipped and doubled affine masks, transparency, 1D odd-base 8-bpp and 2D row wrapping, screen-edge wrapping, two-mask union, rectangle priority, the OBJ-window mosaic exception, late OAM slots, forced versus window-gated alpha, and sprite priority ties. Each expected frame is generated independently of the core's sprite decoder. The existing scanline sprite budget is a whole-object estimate; this does not establish cycle-exact partial fetches or mid-scanline window behavior.
+The separate **20 analytical scenes** step the PPU on a silent core after configuring VRAM, OAM, palettes and registers via its bus. They cover normal, flipped and doubled affine masks, transparency, 1D odd-base 8-bpp and 2D row wrapping, screen-edge wrapping, two-mask union, rectangle priority, the OBJ-window mosaic exception, late OAM slots, forced versus window-gated alpha, and sprite priority ties. Each expected frame is generated independently of the core's sprite decoder. That revision still used a whole-object scanline estimate. The later [fetch-limit model](#sprite-fetch-limit) handles partial objects; neither test set establishes mid-scanline window-register behavior.
 
 To supply the ROMs yourself, download the archives from the author. Extract **only** the top-level `test.gba` from each, give them the names below, and put them together. No ROM is added to source control or uploaded by CI.
 
@@ -288,6 +288,31 @@ dotnet run --project HeadlessTest -c Release -- --window-scenes
 ```
 
 [Hardware follow-up on transparent vs opaque mask texels](https://codeberg.org/nba-emu/NanoBoyAdvance/issues/275) · [Sprite fetch stages](https://nba-emu.github.io/hw-docs/ppu/sprite.html) · [External ROM runner](../HeadlessTest/WindowChecks.cs) · [Analytical scenes](../HeadlessTest/WindowSceneChecks.cs).
+
+## Sprite fetch limit
+
+**External diagnostic.** [GValiente's Max Sprites report](https://github.com/mgba-emu/mgba/issues/3081) provides the [original ROM](https://github.com/mgba-emu/mgba/files/13465106/max_sprites.zip), [source](https://github.com/GValiente/butano/tree/master/issues/mgba_3081) and a 240×160 comparison image. The author reports that the red object is absent on hardware with 92 reserved OAM slots. The published example image is a comparison renderer's output consistent with that observation, **not a photograph taken by this project**. The runner accepts only the pinned ROM (`bc88e3142a0b78b04710f512e96de623625347f390032418fe24764284088ad2`), checks the selected OAM slot, and compares the entire reserved frame to the [published reference](https://github.com/mgba-emu/mgba/assets/13147012/53ae0e29-5694-4aeb-bd3f-d5428733e8e4). It treats full-strength blue 248 and 255 as the same colour; no spatial differences are tolerated.
+
+| Original Max Sprites (HLE) | Before: blue / red pixels | After: blue / red pixels |
+| :--- | ---: | ---: |
+| 92 reserved slots | 22,140 / 0 | **22,980 / 0** (reference frame) |
+| 0 reserved slots, after pressing A | 22,140 / 0 | **23,700 / 840** (observed; no published hardware image for this page) |
+
+![Both OAM settings captured from the previous and updated Windows builds](images/vb-gba-obj-fetch.png)
+
+The key is then pressed again: the original reference must reappear. Local BIOS and HLE runs use the same PPU, so their agreement is not a second hardware measurement. Neither the ROM nor the published reference image is redistributed. The before/after figure uses our own emulator captures.
+
+**Original diagnostic.** Eighteen workload pages place transparent objects ahead of a red probe and a later green marker (a white mask for the OBJ-window case). The guest changes OAM and display settings on A press/release. An external checker compares all 240 pixels of eight rows on each page. These are analytical slot schedules, not 18 physical captures. The tests include one-beat clipped objects, right-edge overhang, skipped OAM entries, affine matrix setup, doubled fields, 4/8 bpp, HBlank interval free, and a wrapped tall object. The earlier core passed 2/18 limited workloads; the new one passes **18/18**. Both pass all **18 unlimited controls**. For example, with nineteen active 64-pixel regular fillers, 12 probe pixels fit and none of the later marker fits. Changing DISPCNT.bit5 across the previous line's clock 40 produces 12/0/12 visible probe pixels on three adjacent lines; loading a mid-line slot reproduces the complete frame. Save-state format stays v2.
+
+**Timing scope.** This is an event-based, per-output-line fetch model, not a cycle-stepped PPU. OAM probes can overlap the first and last drawing slots; the model clips off-left pixels at fetch granularity and does not make unused screen pixels beyond the right edge free. The derived schedule is rebuilt from OAM bands, not serialized. The [NBA fetch-stage notes](https://nba-emu.github.io/hw-docs/ppu/sprite.html) document the two-stage timing. The full/short windows used here are 1,232/964 clocks **including** startup; [GBATEK's overview](https://problemkaputt.de/gbatek-lcd-obj-overview.htm) reports aggregate rendering budgets of 1,210/954, not a detailed bus trace. The exact HBlank-free boundary is still model-dependent, not independently measured by us on a physical GBA. Live OAM or tile edits during individual fetch beats are not reproduced by this change.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --max-sprites C:\GBA\max_sprites.gba
+dotnet run --project HeadlessTest -c Release -- --sprite-fetch
+dotnet run --project HeadlessTest -c Release -- --write-sprite-fetch-rom C:\GBA\fetch.gba
+```
+
+Append a local 16-KiB BIOS to either test command to compare firmware modes. The optional export creates an original MIT direct-entry diagnostic without a proprietary logo. It never overwrites a file. [External checker](../HeadlessTest/SpriteBudgetChecks.cs) · [Workload generator](../HeadlessTest/SpriteFetchLab.cs).
 
 ## Implementation references
 

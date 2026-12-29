@@ -29,4 +29,4 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Build and validate (no BIOS)
         shell: pwsh
-        run: ./scripts/Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms
+        run: ./scripts/Test-PublicRoms.ps1 -IncludeCodecRom -IncludeAffineRom -IncludeWindowRoms -IncludeSpriteFetch

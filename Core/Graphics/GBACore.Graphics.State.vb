@@ -29,12 +29,17 @@ Partial Public Class GBACore
         oamDirty = False
     End Sub
 
+    Private Sub LatchObjInterval(y As Integer)
+        DISPCNT_Line(y) = (DISPCNT_Line(y) And Not &H20US) Or CUShort(IO(0) And &H20)
+    End Sub
+
     Private Sub ResetLineCaches()
         LatchSprites(0)
         Array.Clear(swapGreen)
         For y = 0 To 159
             Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
             LatchBlend(y)
+            LatchObjInterval(y)
         Next
         bgHistory(0) = ReadIO16(0)
         bgHistory(1) = bgHistory(0)
@@ -123,7 +128,9 @@ Partial Public Class GBACore
         ' Gli OBJ vengono preparati con una riga di anticipo; al rilascio
         ' del forced blank servono due righe per riattivare la pipeline.
         effective = effective Or (display And bgHistory(1) And &H1000US)
-        DISPCNT_Line(y) = effective Or ((bgHistory(0) Or bgHistory(1)) And &H80US)
+        ' Il bit 5 riguarda il fetch OBJ della riga precedente, non il mixer.
+        DISPCNT_Line(y) = (effective And Not &H20US) Or (DISPCNT_Line(y) And &H20US) Or
+                          ((bgHistory(0) Or bgHistory(1)) And &H80US)
         Array.Fill(swapGreen, (IO(2) And 1) <> 0, y * 120, 120)
         bgHistory(0) = bgHistory(1)
         bgHistory(1) = display

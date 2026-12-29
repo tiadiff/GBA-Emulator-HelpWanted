@@ -5,7 +5,7 @@ Partial Public Class GBACore
     Public FramePixels(38399) As Integer
     Private WinMaskCache(38399) As Byte
     Private ObjWinPixelsCache(38399) As Boolean
-    Private SpriteVisibleMask(127, 159) As Boolean
+    Private ReadOnly objFetch(159) As ObjFetchLine
     Private ReadOnly objPaletteOffset(38399) As UShort
     Private ReadOnly objAttributes(38399) As Byte
 
@@ -39,17 +39,13 @@ Partial Public Class GBACore
             Array.Fill(frontPixels, backdrop, y * 240, 240)
         Next
 
-        If ConfigManager.CurrentConfig.EnforceSpriteLimit Then
-            Array.Clear(SpriteVisibleMask)
-            For band = 0 To oamBands - 1
-                EvaluateSpriteLimits(oamSnapshots(band), oamStart(band), oamStart(band + 1))
-            Next
-        End If
+        Dim limited = ConfigManager.CurrentConfig.EnforceSpriteLimit
+        If limited Then Array.Clear(objFetch)
 
         ' Il bit di copertura OBJ-window viene campionato prima del mosaico
         ' orizzontale del colore. Il mixer delle finestre lo usa senza ricampionarlo.
         For band = 0 To oamBands - 1
-            RasterizeSprites(oamSnapshots(band), oamStart(band), oamStart(band + 1))
+            RasterizeSprites(oamSnapshots(band), oamStart(band), oamStart(band + 1), objFetch, limited)
         Next
         BuildWindowMask()
         ApplyObjMosaic()
