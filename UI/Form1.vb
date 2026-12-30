@@ -53,6 +53,14 @@ Public Class Form1
             groupItem.DropDownItems.Add(item)
         Next
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), groupItem)
+        Dim persistentItem As New ToolStripMenuItem("Multiplayer con progressi di cartuccia")
+        For count = 2 To 4
+            Dim seats = count
+            Dim item As New ToolStripMenuItem($"{seats} giocatori…")
+            AddHandler item.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Multiplayer, seats, persistent:=True)
+            persistentItem.DropDownItems.Add(item)
+        Next
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), persistentItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
         AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
@@ -133,10 +141,25 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        Dim archive As String = Nothing
+        If args(1) = "--local-group" OrElse args(1) = "--local-multiplayer" OrElse args(1) = "--local-serial" OrElse args(1) = "--local-uart" Then
+            Dim bankAt = Array.IndexOf(args, "--battery", 2)
+            If bankAt >= 0 Then
+                If bankAt + 1 >= args.Length OrElse String.IsNullOrWhiteSpace(args(bankAt + 1)) OrElse
+                   args(bankAt + 1).StartsWith("--", StringComparison.Ordinal) OrElse Array.LastIndexOf(args, "--battery") <> bankAt Then
+                    StatusLabelStatus.Text = "Specificare una sola opzione --battery <archivio.gbacarts>."
+                    Return
+                End If
+                archive = args(bankAt + 1)
+                Dim stripped = args.ToList()
+                stripped.RemoveRange(bankAt, 2)
+                args = stripped.ToArray()
+            End If
+        End If
         If args(1) = "--local-group" Then
             Try
                 Dim count As Integer
-                Dim usage = "Uso: --local-group <3|4> <ROM condivisa o una ROM per posto> [--bios <BIOS>]"
+                Dim usage = "Uso: --local-group <3|4> <ROM condivisa o una ROM per posto> [--bios <BIOS>] [--battery <archivio.gbacarts>]"
                 If args.Length < 4 OrElse Not Integer.TryParse(args(2), count) OrElse (count <> 3 AndAlso count <> 4) Then Throw New ArgumentException(usage)
                 Dim carts = args.Skip(3).ToList()
                 Dim bios As String = Nothing
@@ -148,7 +171,7 @@ Public Class Form1
                 End If
                 If carts.Count = 1 Then carts = Enumerable.Repeat(carts(0), count).ToList()
                 If carts.Count <> count Then Throw New ArgumentException(usage)
-                ShowLocalLink(carts.ToArray(), bios, GBACore.LocalCableKind.Multiplayer)
+                ShowLocalLink(carts.ToArray(), bios, GBACore.LocalCableKind.Multiplayer, archive)
                 BeginInvoke(Sub() Close())
             Catch ex As Exception
                 StatusLabelStatus.Text = "Multiplayer: " & ex.Message
@@ -176,11 +199,11 @@ Public Class Form1
         End Select
         If linkKind.HasValue Then
             If args.Length < 4 OrElse args.Length > 5 Then
-                StatusLabelStatus.Text = "Uso: " & args(1) & " <ROM P1> <ROM P2> [BIOS]"
+                StatusLabelStatus.Text = "Uso: " & args(1) & " <ROM P1> <ROM P2> [BIOS] [--battery <archivio.gbacarts>]"
                 Return
             End If
             Try
-                ShowLocalLink({args(2), args(3)}, If(args.Length = 5, args(4), Nothing), linkKind.Value)
+                ShowLocalLink({args(2), args(3)}, If(args.Length = 5, args(4), Nothing), linkKind.Value, archive)
                 BeginInvoke(Sub() Close())
             Catch ex As Exception
                 StatusLabelStatus.Text = "Multiplayer: " & ex.Message
@@ -234,7 +257,7 @@ Public Class Form1
         End Using
     End Sub
 
-    Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind, Optional count As Integer = 2)
+    Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind, Optional count As Integer = 2, Optional persistent As Boolean = False)
         Dim resumeSolo = EmulationRunning
         Try
             PauseForFileAccess()
@@ -246,7 +269,20 @@ Public Class Form1
                     If picker.ShowDialog(Me) <> DialogResult.OK Then Return
                     carts(seat) = picker.FileName
                 Next
-                ShowLocalLink(carts, Nothing, kind)
+                Dim archive As String = Nothing
+                If persistent Then
+                    Using bank As New OpenFileDialog With {
+                        .Title = "Apri o crea un archivio progressi multiplayer",
+                        .Filter = "Progressi cartucce VB-GBA (*.gbacarts)|*.gbacarts", .DefaultExt = "gbacarts",
+                        .AddExtension = True, .CheckFileExists = False, .CheckPathExists = True,
+                        .RestoreDirectory = True, .InitialDirectory = IO.Path.GetDirectoryName(carts(0)),
+                        .FileName = IO.Path.GetFileNameWithoutExtension(carts(0)) & $"-{count}P.gbacarts"
+                    }
+                        If bank.ShowDialog(Me) <> DialogResult.OK Then Return
+                        archive = bank.FileName
+                    End Using
+                End If
+                ShowLocalLink(carts, Nothing, kind, archive)
             End Using
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "Multiplayer locale", MessageBoxButtons.OK, MessageBoxIcon.Error)
@@ -258,8 +294,8 @@ Public Class Form1
         End Try
     End Sub
 
-    Private Sub ShowLocalLink(paths As String(), bios As String, kind As GBACore.LocalCableKind)
-        Using pair As New LocalLinkForm(paths, bios, kind)
+    Private Sub ShowLocalLink(paths As String(), bios As String, kind As GBACore.LocalCableKind, Optional archive As String = Nothing)
+        Using pair As New LocalLinkForm(paths, bios, kind, archive)
             pair.Icon = Me.Icon
             pair.ShowDialog(Me)
         End Using

@@ -53,7 +53,7 @@ Partial Public Class GBACore
             Next
             eepromCursor = 68
             eepromReadyAt = masterClock + EepromWriteClocks
-            BatteryModified = True
+            MarkRawBatteryWrite()
         End If
     End Sub
 

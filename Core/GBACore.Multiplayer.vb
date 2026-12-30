@@ -219,6 +219,7 @@ Partial Public Class GBACore
         Public Sub Dispose() Implements IDisposable.Dispose
             If parentCore Is Nothing Then Return
             CheckBoundary()
+            CloseCartridgeArchive() ' Un errore lascia tutti i core e l'archivio vivi per il nuovo tentativo.
             If monitor IsNot Nothing Then monitor.Dispose()
             If Kind = LocalCableKind.Uart Then
                 ResetUart(parentCore)

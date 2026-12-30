@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -24,6 +24,7 @@ if ($AllCurrent) {
     $IncludeUart = $true
     $IncludeJoyBus = $true
     $IncludeGroupLink = $true
+    $IncludeLinkBatteries = $true
 }
 if ($IncludeMultiplayerState -or $IncludeGroupLink) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -157,6 +158,20 @@ try {
             'GPIO loopback: PASS (high, fall, second fall, guest counter reset)',
             'GPIO paired ROMs: 11/11 observations; restored endpoints identical',
             'STOP via peer SO to SI: 4/4 guest paths'
+        )
+    }
+    if ($IncludeLinkBatteries) {
+        Get-VerifiedInput 'https://github.com/griches/double-maze-gba/releases/download/v1.2.0/Double.Maze.gba' `
+            'Double.Maze.gba' '40d43935bde5732c92faf3055d97688012d9d3f8e86d4881491f72e5d76919ce'
+        Invoke-Check -Arguments @('--link-batteries', (Join-Path $scratch 'Double.Maze.gba')) -RequiredLines @(
+            'Link Ledger: 2/2 independent guest counters survived cold boot; temporary session blank',
+            'Link Ledger: 3/3 independent guest counters survived cold boot; temporary session blank',
+            'Link Ledger: 4/4 independent guest counters survived cold boot; temporary session blank',
+            'Linked media: SRAM, both Flash sizes and banks, EEPROM 512/8192 plus unknown geometry, RTC-only cold clock PASS',
+            'Battery vs checkpoint (2 seats): pending writes preserved; only newly written seat/components changed after rewind',
+            'Battery vs checkpoint (4 seats): pending writes preserved; only newly written seat/components changed after rewind',
+            'Linked battery guards: wrong P4/count, damage, no mid-game import, competing writer, locked retry, external change and solo isolation PASS',
+            'Double Maze v1.2.0: P1 cleared a level; P2 did not; two cold game screens and complete SRAM matched raw-save controls'
         )
     }
     if ($IncludeJoyBus) {
@@ -318,6 +333,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeLinkBatteries) {
+            'Linked cartridge progress: independent cold starts at 2, 3 and 4 seats; Double Maze cold screens and SRAM matched; rewind and locked-file retry passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeJoyBus) {

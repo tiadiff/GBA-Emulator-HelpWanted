@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--link-batteries" or "--write-link-ledger", ..]) return CartridgeChecks.RunLinkBatteries(args);
 if (args is ["--multiplayer-group", ..]) return MultiplayerChecks.RunGroupLink(args);
 if (args is ["--joybus", ..]) return MultiplayerChecks.RunJoyBus(args);
 if (args is ["--uart" or "--write-uart-postcard", ..]) return MultiplayerChecks.RunUart(args);
@@ -58,6 +59,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       " + MultiplayerChecks.UartUsage);
     Console.Error.WriteLine("       " + MultiplayerChecks.JoyUsage);
     Console.Error.WriteLine("       " + MultiplayerChecks.GroupUsage);
+    Console.Error.WriteLine("       " + CartridgeChecks.LinkBatteryUsage);
     Console.Error.WriteLine("       HeadlessTest --keypad");
     Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");

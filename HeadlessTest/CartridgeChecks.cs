@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using WinFormsApp1;
 
 // No test reads a player's battery file. The external ROMs are supplied by the user.
-internal static class CartridgeChecks
+internal static partial class CartridgeChecks
 {
     private const string RtcImage = "0B0D6CB0567CB951933A3A40576CBAAF08185E105D7DDDA52CCE519A1824DF94";
     private const string SaveImage = "D579CECAE5B7CE85A54B44DFE467256B963E87852A873E13F531F5A2A852D5F2";

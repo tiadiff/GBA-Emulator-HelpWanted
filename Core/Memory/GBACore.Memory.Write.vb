@@ -331,13 +331,13 @@ Partial Public Class GBACore
                 Dim a = CInt(address And &HFFFF)
                 If CartBackupType = BackupMediaType.SRAM Then
                     SRAM(a And &H7FFF) = value
-                    BatteryModified = True
+                    MarkRawBatteryWrite()
                 ElseIf CartBackupType = BackupMediaType.FLASH OrElse CartBackupType = BackupMediaType.FLASH512 OrElse CartBackupType = BackupMediaType.FLASH1M Then
                     ' Il ciclo successivo a PROGRAM è sempre un dato, anche se vale 30h o AAh.
                     If FlashState = 7 Then
                         FlashData(a + (FlashBank * &H10000)) = value
                         FlashState = 0
-                        BatteryModified = True
+                        MarkRawBatteryWrite()
                     ElseIf a = &H5555 AndAlso value = &HAA Then
                         If FlashState = 0 OrElse FlashState = 3 Then FlashState = 1
                         If FlashState = 4 Then FlashState = 5
@@ -354,14 +354,14 @@ Partial Public Class GBACore
                         If FlashState = 6 Then
                             For i As Integer = 0 To FlashData.Length - 1 : FlashData(i) = &HFF : Next
                             FlashState = 0
-                            BatteryModified = True
+                            MarkRawBatteryWrite()
                         End If
                     ElseIf value = &H30 Then
                         If FlashState = 6 Then
                             Dim sec = (a And &HF000) Or (FlashBank * &H10000)
                             For i As Integer = 0 To &HFFF : FlashData(sec + i) = &HFF : Next
                             FlashState = 0
-                            BatteryModified = True
+                            MarkRawBatteryWrite()
                         End If
                     ElseIf a = &H5555 AndAlso value = &HA0 Then
                         If FlashState = 2 Then FlashState = 7

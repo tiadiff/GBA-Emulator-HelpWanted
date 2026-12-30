@@ -2,7 +2,7 @@ Imports System.Diagnostics
 Imports Seat = WinFormsApp1.LocalPlayerInput.Seat
 Imports NAudio.Wave
 
-' Core, ingressi e cavo condividono un solo thread. Nessun accesso ai salvataggi batteria.
+' Core, ingressi, archivio opzionale e cavo condividono un solo thread. Nessun accesso ai file batteria singoli.
 Friend NotInheritable Class LocalLinkForm
     Inherits Form
 
@@ -34,8 +34,14 @@ Friend NotInheritable Class LocalLinkForm
     Private lastSlot, initialDirectory, suggestedName As String
     Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
 
-    Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind)
+    Private ReadOnly archiveFile As String
+    Private nextBatteryCheck As Long
+    Private batteryFault As Boolean
+    Private lastBatteryWrite As String = ""
+
+    Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind, Optional archive As String = Nothing)
         If paths.Length < 2 OrElse paths.Length > 4 Then Throw New ArgumentException("Servono da due a quattro cartucce.")
+        If archive IsNot Nothing Then archiveFile = IO.Path.GetFullPath(archive)
         Dim group = paths.Length > 2
         If group AndAlso kind <> GBACore.LocalCableKind.Multiplayer Then Throw New ArgumentException("Tre o quattro GBA richiedono il cavo multiplayer a 16 bit.")
         Dim titleName As String
@@ -117,10 +123,19 @@ Friend NotInheritable Class LocalLinkForm
         Next
         toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton,
                                New ToolStripSeparator(), audioButton, controllerMenu})
+        If archiveFile IsNot Nothing Then
+            Dim sync As New ToolStripButton("Scrivi progressi (F4)") With {
+                .ToolTipText = "Scrive le modifiche delle cartucce; non salva la CPU o il cavo."
+            }
+            AddHandler sync.Click, Sub() FlushProgress(manual:=True)
+            toolbar.Items.Add(New ToolStripSeparator())
+            toolbar.Items.Add(sync)
+        End If
         Me.Controls.Add(toolbar)
 
         Dim modeName = If(kind = GBACore.LocalCableKind.NormalSerial, "SERIALE NORMALE 8/32 BIT", titleName.ToUpperInvariant())
-        Dim title = Caption("VB-GBA   /   " & modeName & "     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
+        Dim profile = If(archiveFile Is Nothing, "", "    /    ARCHIVIO  " & IO.Path.GetFileName(archiveFile))
+        Dim title = Caption("VB-GBA   /   " & modeName & "     ·     " & If(bios Is Nothing, "HLE", "BIOS") & profile, Color.White)
         grid.Controls.Add(title, 0, 0)
         grid.SetColumnSpan(title, 2)
         Dim inks = {Color.FromArgb(117, 214, 244), Color.FromArgb(252, 196, 111), Color.FromArgb(133, 223, 166), Color.FromArgb(219, 170, 246)}
@@ -146,6 +161,14 @@ Friend NotInheritable Class LocalLinkForm
         grid.Controls.Add(status, 0, grid.RowCount - 1)
         grid.SetColumnSpan(status, 2)
         AddHandler clock.Tick, AddressOf AdvancePair
+        If archiveFile IsNot Nothing Then
+            Try
+                cable.OpenCartridgeArchive(archiveFile)
+            Catch
+                Dispose()
+                Throw
+            End Try
+        End If
     End Sub
 
     Private Sub BuildControllerMenu()
@@ -307,6 +330,8 @@ Friend NotInheritable Class LocalLinkForm
     End Sub
 
     Private Sub StartSessionClock()
+        If batteryFault AndAlso Not FlushProgress(manual:=False) Then Return
+        nextBatteryCheck = Environment.TickCount64 + 2000
         OpenSpeaker()
         frameDebt = 0
         lastTick = Stopwatch.GetTimestamp()
@@ -345,12 +370,17 @@ Friend NotInheritable Class LocalLinkForm
             For i = 0 To machines.Length - 1
                 If (readyFrames And (1 << i)) <> 0 Then screens(i).Present(machines(i).FramePixels)
             Next
+            If archiveFile IsNot Nothing AndAlso Environment.TickCount64 >= nextBatteryCheck Then
+                nextBatteryCheck = Environment.TickCount64 + 2000
+                If Not FlushProgress(manual:=False) Then Return
+            End If
             ticks += 1
             If ticks Mod 15 = 1 Then
                 Dim link = If(cable.Ready, "Cavo pronto", "Cavo in attesa")
                 Dim sound = If(audioNotice <> "", audioNotice, If(outputStarted, "Stereo 44,1 kHz", If(listener = LocalLinkAudio.Source.Muted, "Muto", "Avvio audio…")))
                 Dim countLabel = If(cable.Kind = GBACore.LocalCableKind.Uart, "Byte trasmessi", "Scambi completati")
-                status.Text = $"{link}    ·    {countLabel}: {cable.CompletedTransfers:N0}    ·    {sound}"
+                Dim progress = If(lastBatteryWrite = "", "", "    ·    " & lastBatteryWrite)
+                status.Text = $"{link}    ·    {countLabel}: {cable.CompletedTransfers:N0}    ·    {sound}{progress}"
             End If
         Catch ex As Exception
             clock.Stop()
@@ -366,6 +396,7 @@ Friend NotInheritable Class LocalLinkForm
             UpdateInputGate()
             CloseSpeaker()
             pauseButton.Text = "Riprendi (F8)"
+            If Not FlushProgress(manual:=False) Then Return
             status.Text = $"In pausa    ·    Scambi completati: {cable.CompletedTransfers:N0}"
         Else
             pauseButton.Text = "Pausa (F8)"
@@ -412,6 +443,10 @@ Friend NotInheritable Class LocalLinkForm
     End Sub
 
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        If keyData = Keys.F4 AndAlso archiveFile IsNot Nothing Then
+            If (msg.LParam.ToInt64() And &H40000000L) = 0 Then FlushProgress(manual:=True)
+            Return True
+        End If
         If keyData >= Keys.F5 AndAlso keyData <= Keys.F9 Then
             If (msg.LParam.ToInt64() And &H40000000L) = 0 Then
                 If keyData = Keys.F6 Then
@@ -502,6 +537,44 @@ Friend NotInheritable Class LocalLinkForm
         windowActive = False
         UpdateInputGate()
         MyBase.OnDeactivate(e)
+    End Sub
+
+    Private Function FlushProgress(manual As Boolean) As Boolean
+        If archiveFile Is Nothing Then Return True
+        Try
+            Dim mask = cable.FlushCartridgeArchive()
+            If mask <> 0 Then
+                Dim seats = Enumerable.Range(0, machines.Length).Where(Function(i) (mask And (1 << i)) <> 0)
+                lastBatteryWrite = "Progressi scritti: " & String.Join(", ", seats.Select(Function(i) $"P{i + 1}"))
+            End If
+            batteryFault = False
+            If manual Then status.Text = If(mask = 0, "Archivio aggiornato. Nessuna modifica in attesa.", lastBatteryWrite)
+            Return True
+        Catch ex As Exception When TypeOf ex Is IO.IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is IO.InvalidDataException
+            batteryFault = True
+            clock.Stop()
+            UpdateInputGate()
+            CloseSpeaker()
+            pauseButton.Text = "Riprendi (F8)"
+            status.Text = "In pausa. Progressi non scritti: " & ex.Message & "   ·   F4: riprova. F5: salva un checkpoint."
+            Return False
+        End Try
+    End Function
+
+    Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)
+        MyBase.OnFormClosing(e)
+        If e.Cancel OrElse Not cable.HasCartridgeArchive Then Return
+        If Not FlushProgress(manual:=False) Then
+            Dim message = "L'archivio non è stato aggiornato. Uscire e scartare le modifiche non scritte?" & vbCrLf &
+                          "Scegli No per restare in pausa: puoi riprovare con F4 o conservare la partita con F5."
+            If MessageBox.Show(Me, message, "Progressi non scritti", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                               MessageBoxDefaultButton.Button2) <> DialogResult.Yes Then
+                e.Cancel = True
+                Return
+            End If
+        End If
+        clock.Stop()
+        cable.CloseCartridgeArchive(discardPending:=True) ' Già sincronizzato oppure scarto esplicitamente confermato.
     End Sub
 
     Protected Overrides Sub Dispose(disposing As Boolean)

@@ -256,6 +256,7 @@ Partial Public Class GBACore
                 If IsNormalCable Then CheckNormal(serial, wire, a.Staged, b.Staged)
 
                 ' Nessun endpoint vivo è stato toccato prima della verifica completa.
+                FlushCartridgeArchive() ' Prima di scartare la timeline, conservare le ultime scritture del gioco.
                 parentCore.ApplySlot(a)
                 childCore.ApplySlot(b)
                 Array.Copy(a.Staged.FramePixels, parentCore.FramePixels, parentCore.FramePixels.Length)

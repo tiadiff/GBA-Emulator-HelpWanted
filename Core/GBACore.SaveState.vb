@@ -12,7 +12,7 @@ Partial Public Class GBACore
     End Enum
 
     ' Scrivere prima nella stessa directory: un errore non tronca l'ultimo file valido.
-    Private Shared Sub WriteAtomic(destination As String, bytes As Byte())
+    Private Shared Sub WriteAtomic(destination As String, bytes As Byte(), Optional replace As Boolean = True)
         Dim target = Path.GetFullPath(destination)
         Dim temporary = target & "." & Guid.NewGuid().ToString("N") & ".tmp"
         Dim created = False
@@ -27,7 +27,7 @@ Partial Public Class GBACore
             ' eliminare il salvataggio esistente, neppure in caso di lock persistente.
             For attempt = 0 To 4
                 Try
-                    File.Move(temporary, target, overwrite:=True)
+                    File.Move(temporary, target, overwrite:=replace)
                     Exit For
                 Catch ex As Exception When attempt < 4 AndAlso
                     (TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException) AndAlso
@@ -55,6 +55,18 @@ Partial Public Class GBACore
     ' Alcuni emulatori riempiono i file SRAM/Flash fino a 64 o 128 KiB.
     ' Conservare i byte aggiuntivi sul disco, non sulla cartuccia emulata.
     Private batteryTemplate As Byte()
+    Private rawBatteryDirty As Boolean
+
+    Private Sub MarkRawBatteryWrite()
+        rawBatteryDirty = True
+        BatteryModified = True
+    End Sub
+
+    Private Sub ClearBatteryChanges()
+        rawBatteryDirty = False
+        rtc.Dirty = False
+        BatteryModified = False
+    End Sub
 
     Private Function BatteryData() As Byte()
         Select Case CartBackupType
@@ -84,6 +96,7 @@ Partial Public Class GBACore
     End Function
 
     Public Sub LoadBattery(savPath As String)
+        If multiWire IsNot Nothing AndAlso multiWire.HasCartridgeArchive Then Throw New InvalidOperationException("Archivio di gruppo attivo: nessun accesso al salvataggio singolo.")
         Dim target = BatteryData()
         Dim bytes = If(target Is Nothing, Nothing, OptionalBattery(savPath, FlashData.Length))
         Dim size As Integer = 0
@@ -113,10 +126,11 @@ Partial Public Class GBACore
             Array.Copy(bytes, target, size)
             batteryTemplate = If(bytes.Length > size OrElse eepromUnprobedImage, bytes, Nothing)
         End If
-        BatteryModified = False
+        ClearBatteryChanges()
     End Sub
 
     Public Sub SaveBattery(savPath As String)
+        If multiWire IsNot Nothing AndAlso multiWire.HasCartridgeArchive Then Throw New InvalidOperationException("Archivio di gruppo attivo: nessun accesso al salvataggio singolo.")
         Dim data = BatteryData()
         If data IsNot Nothing AndAlso (CartBackupType <> BackupMediaType.EEPROM OrElse eepromSize <> 0) Then
             Dim size = BatteryLength(data)
@@ -134,7 +148,7 @@ Partial Public Class GBACore
             End Using
             rtc.Dirty = False
         End If
-        BatteryModified = False
+        ClearBatteryChanges()
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
@@ -195,7 +209,8 @@ Partial Public Class GBACore
     Private Function PrepareSlot(bytes As Byte(), Optional embedded As Boolean = False) As PreparedSlot
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
         If legacy AndAlso (embedded OrElse bytes.Take(PairMagic.Length).SequenceEqual(PairMagic) OrElse
-                           bytes.Take(GroupMagic.Length).SequenceEqual(GroupMagic)) Then
+                           bytes.Take(GroupMagic.Length).SequenceEqual(GroupMagic) OrElse
+                           bytes.Take(LinkBatteryMagic.Length).SequenceEqual(LinkBatteryMagic)) Then
             Throw New InvalidDataException("Formato non compatibile con uno slot individuale.")
         End If
         Dim size = bytes.Length
@@ -254,7 +269,7 @@ Partial Public Class GBACore
             TransferState(New StateStream(reader), slot.Legacy, slot.Version)
         End Using
         ' Un rewind dello slot non deve riscrivere automaticamente il salvataggio della cartuccia.
-        BatteryModified = False
+        ClearBatteryChanges()
         APU.WaveProvider.ClearBuffer()
         If Not clockStopped Then Array.Clear(FramePixels)
         Array.Clear(WinMaskCache)

@@ -119,6 +119,7 @@ Partial Public Class GBACore
                 If stream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo l'ultimo GBA.")
                 CheckGroupState(state, slots.Select(Function(s) s.Staged).ToArray())
                 ' Solo ora, dopo l'ultimo controllo di ROM/BIOS e calendario, toccare i core vivi.
+                FlushCartridgeArchive()
                 target = 0
                 outstanding = 0
                 participants = state.Joined
