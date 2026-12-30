@@ -77,6 +77,23 @@ internal static partial class CartridgeChecks
         Console.WriteLine($"Link Ledger: {count}/{count} independent guest counters survived cold boot; temporary session blank");
     }
 
+    private static void PlayFirstMazeLevel(Action<int, int, int> step)
+    {
+        step(74, 0, 0);
+        step(3, 1, 1);
+        step(58, 0, 0);
+        step(3, 1, 0);
+        step(38, 0, 0);
+        step(3, 512, 0);
+        step(17, 0, 0);
+        foreach (int key in new[] { 16, 16, 16, 128, 16, 128, 32, 32 })
+        {
+            step(3, key, 0);
+            step(19, 0, 0);
+        }
+        step(100, 0, 0);
+    }
+
     private static void RealGame(string rom, string? bios, string dir)
     {
         using (var file = File.OpenRead(rom))
@@ -87,19 +104,7 @@ internal static partial class CartridgeChecks
         using (var wire = Cable.Connect(seats[0], seats[1]))
         {
             wire.OpenCartridgeArchive(path);
-            Frames(wire, seats, 74);
-            Frames(wire, seats, 3, 1, 1);
-            Frames(wire, seats, 58);
-            Frames(wire, seats, 3, 1, 0);
-            Frames(wire, seats, 38);
-            Frames(wire, seats, 3, 512, 0);
-            Frames(wire, seats, 17);
-            foreach (int key in new[] { 16, 16, 16, 128, 16, 128, 32, 32 })
-            {
-                Frames(wire, seats, 3, key, 0);
-                Frames(wire, seats, 19);
-            }
-            Frames(wire, seats, 100);
+            PlayFirstMazeLevel((frames, p1, p2) => Frames(wire, seats, frames, p1, p2));
             const uint sram = 0x0E000000;
             Require(seats[0].Read8(sram + 8) == 1 && seats[0].Read8(sram + 50) == 1 && seats[1].Read8(sram + 8) != 1,
                     $"Double Maze: expected P1 level and contrast, P2 untouched ({seats[0].Read8(sram+8)}, {seats[0].Read8(sram+50)}, {seats[1].Read8(sram+8)})");

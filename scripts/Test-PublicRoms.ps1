@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$IncludeCartridgeExchange, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -25,6 +25,7 @@ if ($AllCurrent) {
     $IncludeJoyBus = $true
     $IncludeGroupLink = $true
     $IncludeLinkBatteries = $true
+    $IncludeCartridgeExchange = $true
 }
 if ($IncludeMultiplayerState -or $IncludeGroupLink) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -160,9 +161,11 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
-    if ($IncludeLinkBatteries) {
+    if ($IncludeLinkBatteries -or $IncludeCartridgeExchange) {
         Get-VerifiedInput 'https://github.com/griches/double-maze-gba/releases/download/v1.2.0/Double.Maze.gba' `
             'Double.Maze.gba' '40d43935bde5732c92faf3055d97688012d9d3f8e86d4881491f72e5d76919ce'
+    }
+    if ($IncludeLinkBatteries) {
         Invoke-Check -Arguments @('--link-batteries', (Join-Path $scratch 'Double.Maze.gba')) -RequiredLines @(
             'Link Ledger: 2/2 independent guest counters survived cold boot; temporary session blank',
             'Link Ledger: 3/3 independent guest counters survived cold boot; temporary session blank',
@@ -172,6 +175,15 @@ try {
             'Battery vs checkpoint (4 seats): pending writes preserved; only newly written seat/components changed after rewind',
             'Linked battery guards: wrong P4/count, damage, no mid-game import, competing writer, locked retry, external change and solo isolation PASS',
             'Double Maze v1.2.0: P1 cleared a level; P2 did not; two cold game screens and complete SRAM matched raw-save controls'
+        )
+    }
+    if ($IncludeCartridgeExchange) {
+        Invoke-Check -Arguments @('--test-cartridge-exchange', (Join-Path $scratch 'Double.Maze.gba')) -RequiredLines @(
+            'Save exchange seats: solo 9 into P3; 1/4/9/8 visible on all four cold guests; exported solo 9; originals identical',
+            'Save exchange media: 6/6 canonical raw layouts round-trip byte-identically and cold-boot on the cartridge bus',
+            'Save exchange RTC: paired files, missing sidecar, clock-only update and RTC-only cartridge cold boot PASS',
+            'Save exchange guards: ROM/geometry/RTC mismatch, stale or busy source, invalid seat, damaged bank and existing destinations refused without overwrite',
+            'Double Maze exchange: actual solo level imported only into P2; exported solo cold screen and all 32768 save bytes matched'
         )
     }
     if ($IncludeJoyBus) {
@@ -333,6 +345,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeCartridgeExchange) {
+            'Save exchange: one seat changed, **6/6** canonical memory layouts, independent RTC handling and a Double Maze solo-to-link-to-solo cold restart passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeLinkBatteries) {

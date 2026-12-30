@@ -20,26 +20,23 @@ Partial Public Class GBACore
         End Using
     End Function
 
-    Private Sub CheckCartridgeImage(bytes As Byte())
+    Private Shared Sub CheckCartridgeImage(bytes As Byte(), media As BackupMediaType)
         Dim ok As Boolean
-        Select Case CartBackupType
+        Select Case media
             Case BackupMediaType.None : ok = bytes.Length = 0
-            Case BackupMediaType.SRAM : ok = bytes.Length = SRAM.Length
+            Case BackupMediaType.SRAM : ok = bytes.Length = 32768
             Case BackupMediaType.FLASH, BackupMediaType.FLASH512 : ok = bytes.Length = 65536
-            Case BackupMediaType.FLASH1M : ok = bytes.Length = FlashData.Length
+            Case BackupMediaType.FLASH1M : ok = bytes.Length = 131072
             Case BackupMediaType.EEPROM : ok = bytes.Length = 0 OrElse bytes.Length = 512 OrElse bytes.Length = 8192
         End Select
         If Not ok Then Throw New InvalidDataException("Geometria della memoria di cartuccia non valida.")
     End Sub
 
-    Private Function PrepareBatteryClock(bytes As Byte()) As CartridgeRtc
-        If Not rtc.Present Then
-            If bytes.Length <> 0 Then Throw New InvalidDataException("Orologio inatteso nell'archivio.")
-            Return Nothing
-        End If
+    Private Shared Function PrepareBatteryClock(bytes As Byte(), romId As Byte()) As CartridgeRtc
+        If bytes.Length = 0 Then Return Nothing
         Dim clock As New CartridgeRtc With {.Present = True}
         Using reader As New BinaryReader(New MemoryStream(bytes, writable:=False))
-            clock.Battery(New StateStream(reader), cartridgeId)
+            clock.Battery(New StateStream(reader), romId)
         End Using
         Return clock
     End Function
@@ -90,18 +87,25 @@ Partial Public Class GBACore
         End Sub
     End Class
 
-    Private NotInheritable Class CartridgeBank
+    Partial Private NotInheritable Class CartridgeBank
         Implements IDisposable
         Private Const Version As Integer = 1
-        Private Const MaxBytes As Integer = 4 * (131072 + 256) + 128
+        Friend Const MaxBytes As Integer = 4 * (131072 + 256) + 128
 
-        Private NotInheritable Class Entry
-            Public ReadOnly Raw, Clock As Byte()
+        Friend NotInheritable Class Entry
+            Public ReadOnly Media As BackupMediaType
+            Public ReadOnly RomId, Raw, Clock As Byte()
 
-            Public Sub New(data As Byte(), rtcData As Byte())
+            Public Sub New(media As BackupMediaType, romId As Byte(), data As Byte(), rtcData As Byte())
+                Me.Media = media
+                Me.RomId = romId
                 Raw = data
                 Clock = rtcData
             End Sub
+
+            Public Function WithImages(data As Byte(), rtcData As Byte()) As Entry
+                Return New Entry(Media, RomId, data, rtcData)
+            End Function
         End Class
 
         Private ReadOnly location As String
@@ -114,22 +118,31 @@ Partial Public Class GBACore
             lease = handle
         End Sub
 
-        Public Shared Function Open(path As String, machines As GBACore()) As CartridgeBank
+        Friend Shared Function BankPath(path As String) As String
             Dim location = System.IO.Path.GetFullPath(path)
             If Not String.Equals(System.IO.Path.GetExtension(location), ".gbacarts", StringComparison.OrdinalIgnoreCase) Then
                 Throw New ArgumentException("Per i progressi multiplayer scegliere un archivio .gbacarts.", NameOf(path))
             End If
+            Return location
+        End Function
+
+        Friend Shared Function LeaseFile(location As String) As FileStream
+            Return New FileStream(location & ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+        End Function
+
+        Public Shared Function Open(path As String, machines As GBACore()) As CartridgeBank
+            Dim location = BankPath(path)
             ' Un file di coordinamento separato rimane valido anche quando l'archivio è sostituito.
             ' Non troncarlo né cancellarlo: il lock è l'handle OS, non la presenza del nome.
-            Dim handle As New FileStream(location & ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+            Dim handle = LeaseFile(location)
             Dim result As New CartridgeBank(location, handle)
             Try
                 Dim data As Byte()
                 Try
                     data = ReadBounded(location, MaxBytes)
                 Catch ex As FileNotFoundException
-                    result.entries = machines.Select(Function(c) New Entry(c.CartridgeImage(), c.ClockImage())).ToArray()
-                    result.previous = Encode(result.entries, machines)
+                    result.entries = machines.Select(Function(c) New Entry(c.CartBackupType, c.cartridgeId, c.CartridgeImage(), c.ClockImage())).ToArray()
+                    result.previous = Encode(result.entries)
                     WriteAtomic(location, result.previous, replace:=False)
                     Return result
                 End Try
@@ -149,16 +162,16 @@ Partial Public Class GBACore
             Return reader.ReadBytes(length)
         End Function
 
-        Private Shared Function Encode(images As Entry(), machines As GBACore()) As Byte()
+        Friend Shared Function Encode(images As Entry()) As Byte()
             Using buffer As New MemoryStream(), writer As New BinaryWriter(buffer)
                 writer.Write(LinkBatteryMagic)
                 writer.Write(Version)
-                writer.Write(CByte(machines.Length))
-                For i = 0 To machines.Length - 1
-                    Dim c = machines(i), record = images(i)
+                writer.Write(CByte(images.Length))
+                For i = 0 To images.Length - 1
+                    Dim record = images(i)
                     writer.Write(CByte(i + 1))
-                    writer.Write(CByte(c.CartBackupType))
-                    writer.Write(c.cartridgeId)
+                    writer.Write(CByte(record.Media))
+                    writer.Write(record.RomId)
                     writer.Write(record.Raw.Length)
                     writer.Write(record.Raw)
                     writer.Write(record.Clock.Length)
@@ -171,7 +184,7 @@ Partial Public Class GBACore
             End Using
         End Function
 
-        Private Sub Install(data As Byte(), machines As GBACore())
+        Friend Shared Function Decode(data As Byte(), ByRef clocks As CartridgeRtc()) As Entry()
             Dim size = data.Length - DigestSize
             If size < LinkBatteryMagic.Length + 5 OrElse Not data.AsSpan(0, LinkBatteryMagic.Length).SequenceEqual(LinkBatteryMagic) Then
                 Throw New InvalidDataException("Non è un archivio progressi multiplayer.")
@@ -179,25 +192,38 @@ Partial Public Class GBACore
             If Not SHA256.HashData(data.AsSpan(0, size)).AsSpan().SequenceEqual(data.AsSpan(size)) Then
                 Throw New InvalidDataException("Archivio cartucce incompleto o danneggiato.")
             End If
-            Dim prepared(machines.Length - 1) As Entry
-            Dim clocks(machines.Length - 1) As CartridgeRtc
             Using reader As New BinaryReader(New MemoryStream(data, 0, size, writable:=False))
                 reader.BaseStream.Position = LinkBatteryMagic.Length
                 If reader.ReadInt32() <> Version Then Throw New InvalidDataException("Versione dell'archivio non supportata.")
-                If reader.ReadByte() <> machines.Length Then Throw New InvalidDataException("Numero di giocatori diverso dall'archivio.")
-                For i = 0 To machines.Length - 1
-                    Dim c = machines(i)
-                    If reader.ReadByte() <> i + 1 OrElse reader.ReadByte() <> CByte(c.CartBackupType) OrElse
-                       Not reader.ReadBytes(DigestSize).AsSpan().SequenceEqual(c.cartridgeId) Then
-                        Throw New InvalidDataException($"P{i + 1}: cartuccia o tipo di memoria diverso dall'archivio.")
-                    End If
+                Dim count = CInt(reader.ReadByte())
+                If count < 2 OrElse count > 4 Then Throw New InvalidDataException("Numero di posti non valido.")
+                Dim prepared(count - 1) As Entry
+                ReDim clocks(count - 1)
+                For i = 0 To count - 1
+                    If reader.ReadByte() <> i + 1 Then Throw New InvalidDataException("Ordine dei posti non valido.")
+                    Dim media = CType(reader.ReadByte(), BackupMediaType), romId = reader.ReadBytes(DigestSize)
+                    If romId.Length <> DigestSize Then Throw New EndOfStreamException()
                     Dim raw = ReadBlock(reader, 131072), clock = ReadBlock(reader, 128)
-                    c.CheckCartridgeImage(raw)
-                    clocks(i) = c.PrepareBatteryClock(clock)
-                    prepared(i) = New Entry(raw, clock)
+                    CheckCartridgeImage(raw, media)
+                    clocks(i) = PrepareBatteryClock(clock, romId)
+                    prepared(i) = New Entry(media, romId, raw, clock)
                 Next
                 If reader.BaseStream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo l'ultima cartuccia.")
+                Return prepared
             End Using
+        End Function
+
+        Private Sub Install(data As Byte(), machines As GBACore())
+            Dim clocks As CartridgeRtc() = Nothing
+            Dim prepared = Decode(data, clocks)
+            If prepared.Length <> machines.Length Then Throw New InvalidDataException("Numero di giocatori diverso dall'archivio.")
+            For i = 0 To machines.Length - 1
+                Dim c = machines(i), record = prepared(i)
+                If record.Media <> c.CartBackupType OrElse Not record.RomId.AsSpan().SequenceEqual(c.cartridgeId) OrElse
+                   c.HasRtc <> (clocks(i) IsNot Nothing) Then
+                    Throw New InvalidDataException($"P{i + 1}: cartuccia o tipo di memoria diverso dall'archivio.")
+                End If
+            Next
             ' Nessuna cartuccia viene toccata prima di aver validato anche l'ultimo posto e il suo RTC.
             For i = 0 To machines.Length - 1
                 machines(i).InstallCartridgeImage(prepared(i).Raw, clocks(i))
@@ -215,14 +241,14 @@ Partial Public Class GBACore
                 ' Dopo un rewind usare il record su disco per posti/componenti non riscritti dal gioco.
                 Dim raw = If(c.rawBatteryDirty, c.CartridgeImage(), entries(i).Raw)
                 Dim clock = If(c.rtc.Dirty, c.ClockImage(), entries(i).Clock)
-                updated(i) = New Entry(raw, clock)
+                updated(i) = entries(i).WithImages(raw, clock)
                 mask = mask Or (1 << i)
             Next
             If mask = 0 Then Return 0
             If Not ReadBounded(location, MaxBytes).AsSpan().SequenceEqual(previous) Then
                 Throw New IOException("L'archivio è cambiato fuori dalla sessione: copia esterna non sovrascritta.")
             End If
-            Dim nextImage = Encode(updated, machines)
+            Dim nextImage = Encode(updated)
             If Not nextImage.AsSpan().SequenceEqual(previous) Then WriteAtomic(location, nextImage)
             entries = updated
             previous = nextImage

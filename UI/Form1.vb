@@ -61,6 +61,9 @@ Public Class Form1
             persistentItem.DropDownItems.Add(item)
         Next
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), persistentItem)
+        Dim exchangeItem As New ToolStripMenuItem("Scambio salvataggi di cartuccia…")
+        AddHandler exchangeItem.Click, Sub() ShowCartridgeExchange(Nothing)
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), exchangeItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
         AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
@@ -141,6 +144,15 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        If args(1) = "--cartridge-exchange" Then
+            If args.Length > 3 Then
+                StatusLabelStatus.Text = "Uso: --cartridge-exchange [archivio.gbacarts]"
+                Return
+            End If
+            ShowCartridgeExchange(If(args.Length = 3, args(2), Nothing))
+            BeginInvoke(Sub() Close())
+            Return
+        End If
         Dim archive As String = Nothing
         If args(1) = "--local-group" OrElse args(1) = "--local-multiplayer" OrElse args(1) = "--local-serial" OrElse args(1) = "--local-uart" Then
             Dim bankAt = Array.IndexOf(args, "--battery", 2)
@@ -230,6 +242,27 @@ Public Class Form1
         End If
         SetWindowScale(3)
         ResumeEmulation()
+    End Sub
+
+    Private Sub ShowCartridgeExchange(archive As String)
+        Dim resumeSolo = EmulationRunning, resumeAutosave = SaveTimer.Enabled
+        Try
+            SaveTimer.Stop()
+            PauseForFileAccess()
+            If resumeSolo Then Emulator.APU?.StopAudio()
+            Using panel As New CartridgeExchangeForm(archive)
+                panel.Icon = Me.Icon
+                panel.ShowDialog(Me)
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "Scambio salvataggi", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        Finally
+            If resumeAutosave Then SaveTimer.Start()
+            If resumeSolo Then
+                Emulator.APU?.ResumeAudio()
+                ResumeEmulation()
+            End If
+        End Try
     End Sub
 
     Private Sub ChooseJoyBus(sender As Object, e As EventArgs)

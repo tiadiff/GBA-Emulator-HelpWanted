@@ -56,6 +56,10 @@ With the [Link Ledger preview for Windows](https://github.com/tiadiff/GBA-Emulat
 
 Try the [original Link Ledger cartridge](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/download/vb-gba-link-ledger-preview/VB-GBA-Link-Ledger.gba) in all seats. In each game, A adds one and B adds four. The **COLD BOOT** row shows the value actually read from SRAM when the cartridge started, while **CABLE** shows the live counters received from the other seats. **F4** writes pending cartridge changes now; **F5/F9** are separate full-machine checkpoints. [Cold starts, failure handling and file compatibility](docs/test-results.md#linked-cartridge-progress).
 
+### Move an in-game save between solo and multiplayer
+
+The [Save Exchange preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-save-exchange-preview) adds **File → Scambio salvataggi di cartuccia…**. Close the linked session, open its cartridge archive, select the seat and verify that seat’s ROM. Importing a solo save creates a **new archive**: it does not edit the original archive or another player’s record. Exporting writes a **new folder** with the selected seat’s raw save and, when applicable, its RTC sidecar. To play it solo without touching your existing game, copy the matching ROM into the new folder and launch that copy. [Formats, commands and verification](docs/test-results.md#solo-and-multiplayer-save-exchange).
+
 ## Three or four players on one PC
 
 The [Group Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-group-link-preview) runs three or four separate GBA cartridges over **one local 16-bit multiplayer cable**. Choose **File → Multiplayer locale (3 o 4 GBA) → 3 giocatori… / 4 giocatori…** and select the cartridges in seat order. Each game has its own screen, keyboard bindings and XInput assignment. P1 starts transfers; P2–P4 cannot clock each other. To try the [original LinkCable_basic demo](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba), choose the same ROM at each prompt.
