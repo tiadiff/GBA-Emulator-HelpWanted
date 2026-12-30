@@ -81,6 +81,9 @@ Public Class Form1
         End Try
 
         InitializeComponent()
+        Dim pairItem As New ToolStripMenuItem("Multiplayer locale (2 GBA)…")
+        AddHandler pairItem.Click, AddressOf ChooseLocalLink
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), pairItem)
 
         Using iconStream = GetType(Form1).Assembly.GetManifestResourceStream("app.ico")
             Icon = New Icon(iconStream)
@@ -152,6 +155,19 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        If args(1) = "--local-multiplayer" Then
+            If args.Length < 4 OrElse args.Length > 5 Then
+                StatusLabelStatus.Text = "Uso: --local-multiplayer <ROM P1> <ROM P2> [BIOS]"
+                Return
+            End If
+            Try
+                ShowLocalLink(args(2), args(3), If(args.Length = 5, args(4), Nothing))
+                BeginInvoke(Sub() Close())
+            Catch ex As Exception
+                StatusLabelStatus.Text = "Multiplayer: " & ex.Message
+            End Try
+            Return
+        End If
         Dim loopback = args(1) = "--test-gpio-loopback"
         If Not loopback AndAlso args(1) <> "--test-rom" Then Return
         If args.Length < 3 OrElse args.Length > 4 Then
@@ -172,6 +188,35 @@ Public Class Form1
         End If
         SetWindowScale(3)
         ResumeEmulation()
+    End Sub
+
+    Private Sub ChooseLocalLink(sender As Object, e As EventArgs)
+        Dim resumeSolo = EmulationRunning
+        Try
+            PauseForFileAccess()
+            If resumeSolo Then Emulator.APU?.StopAudio()
+            Using picker As New OpenFileDialog With {.Filter = "GBA ROMs|*.gba", .Title = "P1 · Scegli la cartuccia del genitore"}
+                If picker.ShowDialog(Me) <> DialogResult.OK Then Return
+                Dim first = picker.FileName
+                picker.Title = "P2 · Scegli la seconda cartuccia (Invio per usare la stessa)"
+                If picker.ShowDialog(Me) <> DialogResult.OK Then Return
+                ShowLocalLink(first, picker.FileName, Nothing)
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "Multiplayer locale", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        Finally
+            If resumeSolo Then
+                Emulator.APU?.ResumeAudio()
+                ResumeEmulation()
+            End If
+        End Try
+    End Sub
+
+    Private Sub ShowLocalLink(first As String, second As String, bios As String)
+        Using pair As New LocalLinkForm(first, second, bios)
+            pair.Icon = Me.Icon
+            pair.ShowDialog(Me)
+        End Using
     End Sub
 
     Private Sub InitializeSaveStates()

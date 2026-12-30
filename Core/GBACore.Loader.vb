@@ -15,6 +15,7 @@ Partial Public Class GBACore
     }
 
     Public Sub LoadBIOS(path As String)
+        CheckPairAccess()
         If File.Exists(path) Then
             Dim bytes = File.ReadAllBytes(path)
             Array.Copy(bytes, BIOS, Math.Min(bytes.Length, BIOS.Length))
@@ -23,17 +24,20 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub ClearBIOS()
+        CheckPairAccess()
         Array.Clear(BIOS, 0, BIOS.Length)
         UseBIOS = False
     End Sub
 
     Public Sub LoadROM(path As String)
+        CheckPairAccess()
         LoadCartridge(path, True)
     End Sub
 
     ' Test ROM: esegui il codice originale della cartuccia senza la sequenza di boot.
     ' Il BIOS opzionale gestisce SWI e IRQ. Il backup rilevato resta in memoria.
     Public Sub LoadTestROM(path As String, Optional biosPath As String = Nothing)
+        CheckPairAccess()
         If Not File.Exists(path) Then Throw New FileNotFoundException("ROM di test non trovata.", path)
         If biosPath IsNot Nothing AndAlso (Not File.Exists(biosPath) OrElse New FileInfo(biosPath).Length <> BIOS.Length) Then
             Throw New InvalidDataException("Il BIOS deve essere un file da 16 KiB.")
@@ -131,6 +135,7 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub ResetCore()
+        CheckPairAccess()
         Array.Fill(SRAM, CByte(&HFF))
         Array.Fill(EEPROMData, CByte(&HFF))
         cartridgeBytes = 0

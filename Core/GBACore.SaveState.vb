@@ -153,6 +153,7 @@ Partial Public Class GBACore
     End Function
 
     Public Sub SaveState(path As String)
+        CheckPairAccess()
         If APU Is Nothing Then Throw New InvalidOperationException("Nessuna partita da salvare.")
         Using stream As New MemoryStream(1024 * 1024)
             Using writer As New BinaryWriter(stream)
@@ -174,6 +175,7 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub LoadState(path As String)
+        CheckPairAccess()
         Dim bytes = ReadBounded(path, MaxSlotBytes)
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
         Dim size = bytes.Length

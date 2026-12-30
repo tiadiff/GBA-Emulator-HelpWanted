@@ -46,7 +46,7 @@ On Windows, with the .NET 8 SDK installed, run the same checks from the reposito
 .\scripts\Test-PublicRoms.ps1 -AllCurrent
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-IncludeKeypad` fetches the pinned Telling LYs? ROM and runs both the positive and negative input traces. `-IncludeStop` checks the original low-power diagnostic and frozen-state replay. `-IncludeLinkGpio` adds the pinned LinkGPIO v8.0.5 diagnostic, local link and serial-wake tests. `-AllCurrent` enables the complete current set. Omit `-IncludeLinkGpio` for the Sleep Beacon preview. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. For the Palette Raster preview, use the switches through `-IncludeRasterPalette` but omit `-IncludeKeypad` and `-IncludeStop`; those packaged binaries predate the input checks. The script shipped at that preview tag still has its older `-AllCurrent` set. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-IncludeKeypad` fetches the pinned Telling LYs? ROM and runs both the positive and negative input traces. `-IncludeStop` checks the original low-power diagnostic and frozen-state replay. `-IncludeLinkGpio` adds the pinned LinkGPIO v8.0.5 diagnostic, local link and serial-wake tests. `-IncludeMultiplayer` adds two external multiplayer ROMs, receive-register, timing and cable-lifecycle checks. `-AllCurrent` enables the complete current set. Omit both `-IncludeLinkGpio` and `-IncludeMultiplayer` for the Sleep Beacon preview. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. For the Palette Raster preview, use the switches through `-IncludeRasterPalette` but omit `-IncludeKeypad` and `-IncludeStop`; those packaged binaries predate the input checks. The script shipped at that preview tag still has its older `-AllCurrent` set. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -476,7 +476,39 @@ In the Windows demo, press **Start** to arm SI interrupts, **Right** to select S
 
 **Wiring and slots.** `GBACore.GpioLink.Connect(a,b)` defines an in-process four-wire test harness: SO to the other SI in both directions, SC to SC and SD to SD. `Loopback(core)` connects only the two data pins. Attach/detach with the cores quiescent, step both peers on one owner thread, and dispose the connection when done. An edge is delivered at the guest register write, without advancing the other core. There is no claim of cycle-locked concurrent CPUs or electrical contention accuracy; do not infer physical cable wiring from this software harness. Guest latches and IF already reside in existing slots. The lead is external: save both endpoints at the same boundary, restore both, then reconnect; attachment itself generates no edge. The paired replay checks both resulting slots byte-for-byte. **No file-format change.**
 
-**Limits:** these are software tests, not measurements on real consoles, link cables or accessories. Normal serial shifting, multiplayer packet mode, UART, JoyBus, physical transports and communication between separate GUI processes are not implemented by this feature. The cartridge RTC GPIO is a different device. [Core](../Core/GBACore.LinkGpio.vb) · [Runner](../HeadlessTest/LinkGpioChecks.cs).
+**Limits:** these are software tests, not measurements on real consoles, link cables or accessories. The GPIO harness does not shift normal serial data, carry multiplayer packets, or implement UART, JoyBus or a physical transport. For the separate multiplayer mode, see below. The cartridge RTC GPIO is a different device. [Core](../Core/GBACore.LinkGpio.vb) · [Runner](../HeadlessTest/LinkGpioChecks.cs).
+
+## Two-player local multiplayer
+
+VB-GBA connects two independent guest CPUs in one Windows process. The cable exposes the multiplayer data registers, cable role, ready/busy status, ID and optional serial interrupt on each end. The parent starts the exchange; a child can set Start but must wait for the parent. Empty slots 2 and 3 read `FFFFh`. A 16-bit `0000h` or `FFFFh` is legal payload; only the guest application may reserve values for its protocol.
+
+| What ran | HLE | Local 16 KiB BIOS |
+| :--- | :--- | :--- |
+| Two copies of **LinkCable_basic v8.0.5**, checking both screens, IDs and separate inputs | 4/4 | 4/4 |
+| Two copies of **LinkRawCable_demo**, child starts first | Polling and IRQ-driven modes passed | Both passed |
+| Halted-CPU bus checks: four baud settings, last clock, send latching, independently enabled IRQs, unused slots | 4/4 reference deadlines | 4/4 reference deadlines |
+
+**Before/after:** the preceding GPIO-only build (`98b59e4`) displayed `Waiting...` on both screens for all four inputs, with either firmware choice. With the multiplayer connection, P1 (ID 0) pressing A and P2 (ID 1) pressing B produce `(0, 2)` on P1 and `(1, 0)` on P2. Chords and key releases also change the remote guest's own display. In the raw demo the child then stays busy alone for ten guest frames; a single parent request delivers `[1,1,65535,65535]` to both guest programs. The async path exercises their serial interrupt handlers; the polling path does not rely on those handlers to detect completion.
+
+**Try it.** Open **File → Multiplayer locale (2 GBA)…**. Choose two compatible ROMs, or select the same ROM twice. The menu uses HLE. From PowerShell, after extracting the preview, use:
+
+```powershell
+.\WinFormsApp1.exe --local-multiplayer C:\GBA\LinkCable_basic.gba C:\GBA\LinkCable_basic.gba
+.\HeadlessTest.exe --multiplayer C:\GBA\link-tests
+```
+
+Either command may take a final path to your own 16 KiB BIOS; both direct-boot the cartridges. For the runner place `LinkCable_basic.gba` and `LinkRawCable_demo.gba` together in the input directory. No BIOS or ROM is included in the preview.
+
+| Control | P1 (parent) | P2 (child) |
+| :--- | :--- | :--- |
+| D-pad | Arrow keys | W/A/S/D |
+| A / B | Z / X | J / K |
+| L / R | C / V | U / I |
+| Start / Select | Enter / Backspace | P / O |
+
+**Original test inputs:** Rodrigo Alfonso's [LinkCable_basic v8.0.5](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba) (`5bf4d103898ac37105787973aaea4e2b5a62973875bcd0edba4658785cd5525b`) and the [raw ROM attached by the author](https://github.com/mgba-emu/mgba/files/13896875/LinkRawCable_demo.zip) to [the child-start hardware report](https://github.com/mgba-emu/mgba/issues/3110) (extracted ROM `34de89adb5a5c3bae1bd49e8d9eb99e00a88e4af59d8427c39eb3d425f9db574`). The runner verifies the binaries and decodes the text they actually wrote to BG memory. The Windows capture shows the actual two viewports. The upstream hardware observation motivated the test; our results are emulator runs, not new hardware measurements.
+
+**Limits:** the [core](../Core/GBACore.Multiplayer.vb) samples the two send words at the parent's start and publishes the results together at completion. With two participants, the four baud settings use 63,427 / 16,241 / 10,998 / 5,755 ARM clocks respectively, from the [mGBA timing table](https://github.com/mgba-emu/mgba/blob/1eb130a28bd951b8e90ddc77a919f3aa84852d8b/src/gba/sio.c). This is a packet-level model, not bit-by-bit pin timing or visibility of individual words while busy. The scheduler advances the less-advanced core; instructions and DMA are indivisible. Leaving multiplayer mode during a transfer cancels it without a completion IRQ. The [runner](../HeadlessTest/MultiplayerChecks.cs) also checks an unready child, recovery after switching modes and a frozen STOP peer. There is no network, four-player, single-cart download, normal serial or commercial-title validation. The [paired UI](../UI/LocalLinkForm.vb) is keyboard-only and muted. It does not use battery files or save slots; loading, saving a single-endpoint slot, rebooting or swapping cartridges/firmware while linked is rejected. The standalone slot format is unchanged.
 
 ## Implementation references
 

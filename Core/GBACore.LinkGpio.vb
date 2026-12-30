@@ -17,7 +17,15 @@ Partial Public Class GBACore
 
     Private Function ReadLinkControl() As UShort
         Dim ctrl = ReadIO16(&H134)
-        If Not IsLinkGpio(ctrl) Then Return ctrl And &HC000US ' Nessun motore seriale in questi modi.
+        If Not IsLinkGpio(ctrl) Then
+            If InMultiplayer() Then
+                Dim terminals = CInt(ReadMultiControl() And &H0CUS) ' SI e SD hanno ordine invertito in SIOCNT.
+                Dim busy = multiDue <> Long.MaxValue OrElse (multiWire IsNot Nothing AndAlso multiWire.TransferActive)
+                Dim lines = If(busy, 0, 1) Or ((terminals And 8) >> 2) Or (terminals And 4) Or 8
+                Return CUShort((ctrl And &H41F0US) Or lines)
+            End If
+            Return ctrl And &HC000US
+        End If
         Dim outputs = (CInt(ctrl) >> 4) And 15
         Dim externalLow = If(gpioWire Is Nothing, 0, gpioWire.IncomingLow(Me))
         ' Gli ingressi scollegati sono tirati alti; le uscite rileggono il latch.
@@ -27,9 +35,11 @@ Partial Public Class GBACore
 
     Private Sub WriteLinkControl(value As UShort)
         Dim old = ReadIO16(&H134)
+        Dim wasMulti = InMultiplayer()
         Dim ctrl = CUShort(value And &HC1FFUS)
         IO(&H134) = CByte(ctrl And &HFFUS)
         IO(&H135) = CByte(ctrl >> 8)
+        SerialModeChanged(wasMulti)
         If gpioWire IsNot Nothing Then gpioWire.Changed(Me, old, ctrl)
     End Sub
 
@@ -44,7 +54,8 @@ Partial Public Class GBACore
         Private Sub New(a As GBACore, b As GBACore)
             ArgumentNullException.ThrowIfNull(a)
             ArgumentNullException.ThrowIfNull(b)
-            If a.gpioWire IsNot Nothing OrElse b.gpioWire IsNot Nothing Then
+            If a.gpioWire IsNot Nothing OrElse b.gpioWire IsNot Nothing OrElse
+                a.multiWire IsNot Nothing OrElse b.multiWire IsNot Nothing Then
                 Throw New InvalidOperationException("Porta GPIO già collegata.")
             End If
             first = a

@@ -44,9 +44,17 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Two players on one PC
+
+The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-local-link-preview) runs two cartridges side by side. Choose **File → Multiplayer locale (2 GBA)…**, select P1's ROM, then P2's (it can be the same file). Each has its own controls: arrows and **Z/X** for P1; **WASD** and **J/K** for P2. The games exchange 16-bit words over the emulated GBA multiplayer port, not through mirrored keyboard events.
+
+[![Two guest screens: P1 holds A and receives B; P2 holds B and receives A.](docs/images/vb-gba-local-multiplayer.png)](docs/test-results.md#two-player-local-multiplayer)
+
+Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The paired window is silent and never opens or writes game saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+
 ## Link-port GPIO and serial wake
 
-On `main`, the four **link-port** signals can be read as inputs or driven as outputs in RCNT general-purpose mode. The Windows diagnostic switch `--test-gpio-loopback` connects SO back to SI; two headless cores can instead share a local GPIO harness. Rodrigo Alfonso's original LinkGPIO demo now reads the pins, counts falling edges, and can wake a second sleeping core. [Tests, controls and limitations](docs/test-results.md#link-port-gpio-and-si-wake). This is GPIO, not commercial multiplayer or network link support; the Sleep Beacon download predates it.
+On `main`, the four **link-port** signals can be read as inputs or driven as outputs in RCNT general-purpose mode. The Windows diagnostic switch `--test-gpio-loopback` connects SO back to SI; two headless cores can instead share a local GPIO harness. Rodrigo Alfonso's original LinkGPIO demo now reads the pins, counts falling edges, and can wake a second sleeping core. [Tests, controls and limitations](docs/test-results.md#link-port-gpio-and-si-wake). GPIO is independent of the two-player packet mode above. The Sleep Beacon download predates both.
 
 ## STOP: sleep without advancing the machine
 

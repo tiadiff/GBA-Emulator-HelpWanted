@@ -171,7 +171,11 @@ Partial Public Class GBACore
                         Return TM_Control((off - &H102) \ 4) And &HC7US ' TM_CNT_H (Usa solo bit 0-2, 6, 7)
 
                     ' --- SERIAL/KEYPAD/JOYPAD ---
-                    Case &H120, &H122, &H128 : Return rawVal ' Seriale (semplificato)
+                    Case &H120, &H122 : Return rawVal
+                    Case &H124, &H126, &H12A
+                        If InMultiplayer() Then Return rawVal
+                        Return OpenHalfword(address)
+                    Case &H128 : Return ReadMultiControl()
                     Case &H130 : Return KeyState And &H3FFUS ' KEYINPUT
                     Case &H132 : Return rawVal And &HC3FFUS ' KEYCNT
                     Case &H134 : Return ReadLinkControl()

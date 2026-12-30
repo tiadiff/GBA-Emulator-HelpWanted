@@ -127,6 +127,11 @@ Partial Public Class GBACore
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
                 If off = &H130 Then Return ' KEYINPUT è di sola lettura.
+                If off >= &H120 AndAlso off <= &H126 AndAlso InMultiplayer() Then Return ' SIOMULTI0–3: ricezione.
+                If off = &H128 Then
+                    WriteSioControl(value)
+                    Return
+                End If
                 If off = &H132 Then
                     WriteKeyControl(value)
                     Return
@@ -216,6 +221,13 @@ Partial Public Class GBACore
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
                 If off = &H130 OrElse off = &H131 Then Return
+                If off >= &H120 AndAlso off <= &H127 AndAlso InMultiplayer() Then Return
+                If off = &H128 OrElse off = &H129 Then
+                    Dim latch = ReadIO16(&H128)
+                    Dim merged = If(off = &H128, (latch And &HFF00US) Or value, (latch And &HFFUS) Or (CUShort(value) << 8))
+                    WriteSioControl(merged, strobeStart:=(off = &H128))
+                    Return
+                End If
                 If off = &H134 OrElse off = &H135 Then
                     ' Accoppiare alla metà del latch, non ai livelli degli ingressi.
                     Dim latch = ReadIO16(&H134)

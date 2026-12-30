@@ -146,6 +146,7 @@ Partial Public Class GBACore
             Dim untilOverflow = (&H10000 - CInt(TM_Counter(i))) * divisor - phase
             clocks = Math.Min(clocks, untilOverflow)
         Next
+        If multiDue <> Long.MaxValue Then clocks = CInt(Math.Min(CLng(clocks), Math.Max(1L, multiDue - masterClock)))
         Return clocks
     End Function
 
@@ -233,6 +234,7 @@ Partial Public Class GBACore
                 boundary = LineClocks
             End If
             Dim elapsed = Math.Min(clocks, boundary - CycleCount)
+            If multiDue <> Long.MaxValue Then elapsed = CInt(Math.Min(CLng(elapsed), Math.Max(1L, multiDue - masterClock)))
             ' L'unità OBJ inizia a preparare la prossima riga al clock 40.
             ' Gli accessi CPU al registro sono esterni a questo intervallo.
             If CycleCount < 40 AndAlso CycleCount + elapsed >= 40 Then
@@ -247,6 +249,7 @@ Partial Public Class GBACore
             clocks -= elapsed
             If APU IsNot Nothing Then APU.StepAPU(elapsed)
             TickTimers(elapsed)
+            If multiDue <> Long.MaxValue AndAlso masterClock >= multiDue Then multiWire.Reached(Me)
             If lcdIrqMask <> 0 AndAlso masterClock >= lcdIrqAt Then
                 ' VCOUNT è confrontato un clock dopo l’aggiornamento della linea.
                 Dim blankMask = lcdIrqMask And 3
@@ -315,6 +318,7 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub SkipBIOS()
+        CheckPairAccess()
         Array.Clear(UserRegs, 0, UserRegs.Length)
         R(0) = &H8000000
         R(1) = &HEA

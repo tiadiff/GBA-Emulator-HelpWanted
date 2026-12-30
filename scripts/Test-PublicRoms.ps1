@@ -2,7 +2,8 @@
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
-      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio, [switch]$AllCurrent)
+      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
+      [switch]$IncludeMultiplayer, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -15,6 +16,7 @@ if ($AllCurrent) {
     $IncludeKeypad = $true
     $IncludeStop = $true
     $IncludeLinkGpio = $true
+    $IncludeMultiplayer = $true
 }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -139,6 +141,19 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
+    if ($IncludeMultiplayer) {
+        Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba' `
+            'LinkCable_basic.gba' '5bf4d103898ac37105787973aaea4e2b5a62973875bcd0edba4658785cd5525b'
+        Get-VerifiedInput 'https://github.com/mgba-emu/mgba/files/13896875/LinkRawCable_demo.zip' `
+            'raw-link.zip' '3a81aae52102a76f2dbad5a0738a10d0f418972de10f598088ec670d190312cf'
+        Expand-Rom 'raw-link.zip' 'LinkRawCable_demo.gba' 'LinkRawCable_demo.gba' 57064
+        Invoke-Check -Arguments @('--multiplayer', $scratch) -RequiredLines @(
+            'Multiplayer timing: 4/4 rates, latched words, read-only receive and independent IRQs',
+            'Multiplayer lifecycle: unready peer, cancellation, reconnect and pair guards PASS',
+            'Multiplayer basic: 4/4 paired guest screens',
+            'Multiplayer raw: 2/2 child-first guest transfers'
+        )
+    }
     $suite = Join-Path $scratch 'suite.gba'
     Expand-Rom 'mgba-r83.zip' 'suite.gba' 'suite.gba' 524288
     if ($IncludeWindowRoms) {
@@ -220,6 +235,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeMultiplayer) {
+            'Local multiplayer: **4/4** two-screen input cases, **2/2** child-first transfers and all **4** reference baud deadlines passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeLinkGpio) {
