@@ -46,7 +46,7 @@ On Windows, with the .NET 8 SDK installed, run the same checks from the reposito
 .\scripts\Test-PublicRoms.ps1 -AllCurrent
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-IncludeKeypad` fetches the pinned Telling LYs? ROM and runs both the positive and negative input traces. `-IncludeStop` checks the original low-power diagnostic and frozen-state replay. `-AllCurrent` enables the complete current set. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. For the Palette Raster preview, use the switches through `-IncludeRasterPalette` but omit `-IncludeKeypad` and `-IncludeStop`; those packaged binaries predate the input checks. The script shipped at that preview tag still has its older `-AllCurrent` set. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-IncludeKeypad` fetches the pinned Telling LYs? ROM and runs both the positive and negative input traces. `-IncludeStop` checks the original low-power diagnostic and frozen-state replay. `-IncludeLinkGpio` adds the pinned LinkGPIO v8.0.5 diagnostic, local link and serial-wake tests. `-AllCurrent` enables the complete current set. Omit `-IncludeLinkGpio` for the Sleep Beacon preview. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. For the Palette Raster preview, use the switches through `-IncludeRasterPalette` but omit `-IncludeKeypad` and `-IncludeStop`; those packaged binaries predate the input checks. The script shipped at that preview tag still has its older `-AllCurrent` set. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -436,7 +436,7 @@ The program explicitly blanks the LCD, mutes audio, selects an L+R AND chord and
 
 Eight ARM/Thumb call configurations (Halt, Stop, CustomHalt 00h and 80h) matched all caller-visible registers, CPSR and measured entry/return cycles **against a local BIOS on the same emulated hardware**, not eight physical measurements. The [public GBA BIOS Reference measurement](https://retrointernals.github.io/gba-bios-reference/swi_03_stop/) reports that the original machine wakes on a button press with keypad IE set and IME clear, leaving keypad IF set. The timers did not count the wall-clock seconds asleep. Its reported 57,314 bracketed cycles are not an oscillator-delay constant and are not used as a time advance in VB-GBA. [GBATEK low-power services](https://problemkaputt.de/gbatek-bios-halt-functions.htm).
 
-**Limits.** The wake filter admits enabled pending keypad, Game Pak and appropriately configured general-purpose SIO requests. Only the keypad is driven and verified here. No external link cable, cartridge IRQ generator, analogue oscillator warm-up interval or physical controller latency is claimed. This model does not synthesize unstimulated interrupts. Frame-only headless traces need an external wake before a next LCD frame exists.
+**Limits.** The wake filter admits enabled pending keypad, Game Pak and appropriately configured general-purpose SIO requests. Only the keypad was driven in that revision. A later [GPIO test](#link-port-gpio-and-si-wake) drives the serial pin from a second core. No external link cable, cartridge IRQ generator, analogue oscillator warm-up interval or physical controller latency is claimed. This model does not synthesize unstimulated interrupts. Frame-only headless traces need an external wake before a next LCD frame exists.
 
 **Slot compatibility.** A checkpoint saved in STOP needs v6 to keep the clock-off state and the last LCD presentation. Saving an ordinary running/HALT machine still selects v3, v4 or v5 as before. Genuine v3/v4/v5 samples were interchangeable with the previous core and byte-identical in the tested scenarios; the previous reader rejected v6. Older snapshots cannot describe a STOP they never recorded. Back up old slots or use an unused slot when testing this preview. Raw battery saves and RTC sidecars are unchanged.
 
@@ -447,6 +447,36 @@ dotnet run --project HeadlessTest -c Release -- --write-sleep-rom C:\GBA\sleep.g
 ```
 
 The original MIT [guest ROM generator](../HeadlessTest/SleepBeaconRom.cs) and [test runner](../HeadlessTest/StopChecks.cs) need no third-party assets. Export creates a new file only: 13,656 bytes, SHA-256 `e566a58935c416dac476c59ea31bba0b836280233e93c04444c4297b495a2be5`. Launch it using `--test-rom` for direct entry. Press/release A for Stop or B for CustomHalt; hold Select while choosing for Thumb. Wake with L+R; Start returns to the menu.
+
+## Link-port GPIO and SI wake
+
+**Source build after `vb-gba-sleep-preview`.** RCNT general-purpose mode now exposes SC, SD, SI and SO separately, with input pull-ups, four direction bits, output latch readback and serial IF bit 7 on an armed SI falling edge. A rising edge, a held low wire, an already-low input when IRQ is enabled, or a change on SC/SD does not create an SI request. An output reads its own programmed latch. The core treats direction/attachment synchronisation as such, not a new external interrupt. [GBATEK interface](https://problemkaputt.de/gbatek-sio-general-purpose-mode.htm).
+
+The external ROM is the author's unmodified [LinkGPIO_demo v8.0.5](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkGPIO_demo.gba) from [Rodrigo Alfonso's gba-link-connection](https://github.com/afska/gba-link-connection/releases/tag/v8.0.5) (MIT). The runner verifies the 40,704-byte ROM's SHA-256 `4b6db51c35968d3258a252d8d30011472fe16cfccd19dc8fce4b8d8ffefecdf6` and decodes the text actually written by the program to its BG map. The Windows loopback screenshot was also checked against the rendered frame with two observed interrupts. CI fetches the original binary directly and does not redistribute it.
+
+| Check | Result in HLE and with local BIOS |
+| :--- | :--- |
+| Standalone guest direction/value pages, four pins | **12/12**, up from 0/12 with the old `8000h` readback |
+| Loopback | High, falling, second falling and guest counter reset matched |
+| Two copies of the original guest | **11/11** observations; rising and held-low states do not increment the ISR counter |
+| Peer-driven wake of the Link Beacon fixture | **4/4** ARM/Thumb Stop/CustomHalt paths; guest reads `IF=0080h` |
+| Bus/API fixtures | 27 checks including byte lanes, reserved bits, no cable, direction, reverse direction and disconnect |
+
+The sender runs the author's code and changes SO through **its own** RCNT writes. A receiver's local clock stays frozen while a non-waking pin toggles. Lowering SO requests the serial interrupt on the other core even without VBlank; a sleeping guest with serial IE enabled and IME clear then returns from STOP. No host code writes IF to force a pass. The keypad-only Sleep Beacon ROM still exports byte-for-byte identically.
+
+To repeat the experiment after building on Windows:
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --link-gpio C:\GBA\LinkGPIO_demo.gba
+dotnet run --project HeadlessTest -c Release -- --link-gpio C:\GBA\LinkGPIO_demo.gba C:\GBA\my-bios.bin
+dotnet run --project WinFormsApp1.vbproj -c Release -- --test-gpio-loopback C:\GBA\LinkGPIO_demo.gba
+```
+
+In the Windows demo, press **Start** to arm SI interrupts, **Right** to select SO as output, and hold/release **R** to drive it high/low. **Select** clears the guest's counter. Ordinary `--test-rom` remains disconnected. Opening a normal cartridge removes the diagnostic plug.
+
+**Wiring and slots.** `GBACore.GpioLink.Connect(a,b)` defines an in-process four-wire test harness: SO to the other SI in both directions, SC to SC and SD to SD. `Loopback(core)` connects only the two data pins. Attach/detach with the cores quiescent, step both peers on one owner thread, and dispose the connection when done. An edge is delivered at the guest register write, without advancing the other core. There is no claim of cycle-locked concurrent CPUs or electrical contention accuracy; do not infer physical cable wiring from this software harness. Guest latches and IF already reside in existing slots. The lead is external: save both endpoints at the same boundary, restore both, then reconnect; attachment itself generates no edge. The paired replay checks both resulting slots byte-for-byte. **No file-format change.**
+
+**Limits:** these are software tests, not measurements on real consoles, link cables or accessories. Normal serial shifting, multiplayer packet mode, UART, JoyBus, physical transports and communication between separate GUI processes are not implemented by this feature. The cartridge RTC GPIO is a different device. [Core](../Core/GBACore.LinkGpio.vb) · [Runner](../HeadlessTest/LinkGpioChecks.cs).
 
 ## Implementation references
 

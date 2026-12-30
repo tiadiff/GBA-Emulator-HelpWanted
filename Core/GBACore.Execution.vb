@@ -170,7 +170,7 @@ Partial Public Class GBACore
         ' Tastierino e Game Pak. L'IRQ seriale è una sorgente esterna di STOP
         ' solo per SI in modalità general-purpose, non per un trasferimento seriale.
         Dim mask = &H3000
-        If (ReadIO16(&H134) And &HC100US) = &H8100US Then mask = mask Or &H80
+        If SiIrqArmed(ReadIO16(&H134)) Then mask = mask Or &H80
         Return mask
     End Function
 

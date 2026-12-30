@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Link-port GPIO and serial wake
+
+On `main`, the four **link-port** signals can be read as inputs or driven as outputs in RCNT general-purpose mode. The Windows diagnostic switch `--test-gpio-loopback` connects SO back to SI; two headless cores can instead share a local GPIO harness. Rodrigo Alfonso's original LinkGPIO demo now reads the pins, counts falling edges, and can wake a second sleeping core. [Tests, controls and limitations](docs/test-results.md#link-port-gpio-and-si-wake). This is GPIO, not commercial multiplayer or network link support; the Sleep Beacon download predates it.
+
 ## STOP: sleep without advancing the machine
 
 The [Sleep Beacon Windows preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-sleep-preview) distinguishes HALT from STOP. In STOP the guest clock, timers, LCD, audio production and DMA do not advance just because Windows is still polling its controls. The optional [Sleep Beacon diagnostic](docs/test-results.md#stop-and-keypad-wake) enters through ARM or Thumb and waits for **L + R**. The Windows UI remains responsive and shows the last completed frame. The stable download has not changed.

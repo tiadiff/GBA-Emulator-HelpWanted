@@ -6,7 +6,7 @@ internal sealed class SleepBeaconRom : GbaTestImage
 {
     internal const uint Record = 0x02002000;
     private const uint Io = 0x04000000, Map = 0x0600F800;
-    private static byte[] Screen(string status, int bank, string message)
+    private static byte[] Screen(string status, int bank, string message, bool serial)
     {
         byte[] map = new byte[2048];
         void Text(int y, string text, int colour = 0)
@@ -14,17 +14,17 @@ internal sealed class SleepBeaconRom : GbaTestImage
             for (int x = 0; x < text.Length; x++)
                 BinaryPrimitives.WriteUInt16LittleEndian(map.AsSpan(2 * (32 * y + x + 1)), (ushort)((colour << 12) | text[x]));
         }
-        Text(1,"VB-GBA / SLEEP BEACON");
+        Text(1,serial ? "VB-GBA / LINK BEACON" : "VB-GBA / SLEEP BEACON");
         Text(3,"----------------------------");
         Text(6,status,bank);
         Text(9,message);
         Text(13,"A STOP    B CUSTOM STOP");
         Text(15,"HOLD SELECT FOR THUMB");
-        Text(18,"WAKE / L AND R",1);
+        Text(18,serial ? "WAKE / SI FALLING" : "WAKE / L AND R",1);
         return map;
     }
-    internal static byte[] Build() => new SleepBeaconRom().Assemble();
-    private byte[] Assemble()
+    internal static byte[] Build(bool serial = false) => new SleepBeaconRom().Assemble(serial);
+    private byte[] Assemble(bool serial)
     {
         void H(uint address, ushort value)
         {
@@ -54,7 +54,10 @@ internal sealed class SleepBeaconRom : GbaTestImage
         Copy("asleep",Map,2048);
         Jump("vblank",0xEB000000); Jump("vblank",0xEB000000); // show the prompt for a complete frame
         H(Io,0x0080); H(Io+0x84,0); // force blank and mute before stopping
-        H(Io+0x132,0xC300); H(Io+0x200,0x1020); H(Io+0x202,0x3FFF);
+        if (serial) H(Io+0x134,0x8100); // all inputs; SI falling IRQ enabled
+        H(Io+0x132,serial ? (ushort)0 : (ushort)0xC300);
+        H(Io+0x200,serial ? (ushort)0x00A0 : (ushort)0x1020); // serial or keypad, plus TM2 as negative control
+        H(Io+0x202,0x3FFF);
         Literal(0,Io+0x100); Literal(1,0x00800000); Word(0xE5801000); // TM0 clock counter
         Literal(1,0x00C00000); Word(0xE5801008); // TM2 normal overflow IRQ, not a STOP wake source
         Status(2);
@@ -64,7 +67,7 @@ internal sealed class SleepBeaconRom : GbaTestImage
         Word(0xE1D710B0); Word(0xE5841008); // store IF before acknowledging anything
         Word(0xE1D610B0); Word(0xE584100C); // timer after return
         H(Io+0x102,0); H(Io+0x10A,0); H(Io+0x132,0); H(Io+0x200,0); H(Io+0x202,0x3FFF);
-        Word(0xE5941008); Word(0xE3110A01); // tst r1,#0x1000
+        Word(0xE5941008); Word(serial ? 0xE3110080u : 0xE3110A01u); // test guest IF.serial or IF.keypad
         Jump("early",0x0A000000);
         Copy("awake",Map,2048); H(Io,0x0100); Status(3); Jump("again");
         Label("early"); Copy("fail",Map,2048); H(Io,0x0100); Status(4);
@@ -79,15 +82,15 @@ internal sealed class SleepBeaconRom : GbaTestImage
         Label("armCustom"); Word(0xEF270000); Word(0xE12FFF1E);
         Label("thumbStop"); Word(0x4770DF03);
         Label("thumbCustom"); Word(0x4770DF27);
-        Label("home"); Data(Screen("READY",1,"CHOOSE A SERVICE"));
-        Label("asleep"); Data(Screen("SLEEP REQUEST",2,"PRESS L AND R TO WAKE"));
-        Label("awake"); Data(Screen("AWAKE / KEYPAD IRQ",1,"START TO TEST AGAIN"));
-        Label("fail"); Data(Screen("EARLY RETURN",2,"NO KEYPAD IRQ"));
+        Label("home"); Data(Screen("READY",1,"CHOOSE A SERVICE",serial));
+        Label("asleep"); Data(Screen("SLEEP REQUEST",2,serial ? "WAITING FOR SI FALLING" : "PRESS L AND R TO WAKE",serial));
+        Label("awake"); Data(Screen(serial ? "AWAKE / SERIAL IRQ" : "AWAKE / KEYPAD IRQ",1,"START TO TEST AGAIN",serial));
+        Label("fail"); Data(Screen("EARLY RETURN",2,serial ? "NO SERIAL IRQ" : "NO KEYPAD IRQ",serial));
         Label("font"); Data(TestFont());
         byte[] pal = new byte[96];
         foreach (var (at,value) in new[] {(0,0x2062),(2,0x7BDE),(34,0x4FEA),(66,0x2DDF)})
             BinaryPrimitives.WriteUInt16LittleEndian(pal.AsSpan(at), (ushort)value);
         Label("palette"); Data(pal);
-        return Finish("SLEEP BEACON","VBSL");
+        return serial ? Finish("LINK BEACON","VBLG") : Finish("SLEEP BEACON","VBSL");
     }
 }

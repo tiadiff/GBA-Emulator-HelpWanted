@@ -2,6 +2,7 @@ Imports System.Runtime.InteropServices
 
 Public Class Form1
     Private Emulator As New GBACore()
+    Private diagnosticLoopback As GBACore.GpioLink
     Private EmulationThread As Threading.Thread
     Private running As Boolean
     Private batteryFlushRequested As Integer
@@ -150,9 +151,11 @@ Public Class Form1
     ' Come nel runner, il BIOS opzionale gestisce IRQ e SWI dopo il boot diretto.
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
-        If args.Length < 2 OrElse args(1) <> "--test-rom" Then Return
+        If args.Length < 2 Then Return
+        Dim loopback = args(1) = "--test-gpio-loopback"
+        If Not loopback AndAlso args(1) <> "--test-rom" Then Return
         If args.Length < 3 OrElse args.Length > 4 Then
-            StatusLabelStatus.Text = "Uso: --test-rom <ROM> [BIOS]"
+            StatusLabelStatus.Text = "Uso: " & args(1) & " <ROM> [BIOS]"
             Return
         End If
         Try
@@ -163,6 +166,10 @@ Public Class Form1
         End Try
         Text = $"VB-GBA  |  {IO.Path.GetFileName(args(2))}  |  Test"
         StatusLabelStatus.Text = If(Emulator.UseBIOS, "Test · BIOS", "Test · HLE")
+        If loopback Then
+            diagnosticLoopback = GBACore.GpioLink.Loopback(Emulator)
+            StatusLabelStatus.Text &= " · SO→SI"
+        End If
         SetWindowScale(3)
         ResumeEmulation()
     End Sub
@@ -291,6 +298,10 @@ Public Class Form1
         Try
             PauseForFileAccess()
             FlushBattery()
+            If diagnosticLoopback IsNot Nothing Then
+                diagnosticLoopback.Dispose()
+                diagnosticLoopback = Nothing
+            End If
             Emulator.LoadROM(path)
             CurrentRomPath = ""
             UpdateLoadStatesMenu()

@@ -131,6 +131,11 @@ Partial Public Class GBACore
                     WriteKeyControl(value)
                     Return
                 End If
+                If off = &H134 Then
+                    WriteLinkControl(value)
+                    Return
+                End If
+                If off = &H136 Then Return ' Metà alta non collegata.
                 If off = &H204 Then
                     WaitCnt = value And &H5FFFUS
                     BreakFetchSequence()
@@ -211,6 +216,15 @@ Partial Public Class GBACore
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
                 If off = &H130 OrElse off = &H131 Then Return
+                If off = &H134 OrElse off = &H135 Then
+                    ' Accoppiare alla metà del latch, non ai livelli degli ingressi.
+                    Dim latch = ReadIO16(&H134)
+                    Dim merged = If(off = &H134, (latch And &HFF00US) Or value,
+                                    (latch And &HFFUS) Or (CUShort(value) << 8))
+                    WriteLinkControl(merged)
+                    Return
+                End If
+                If off = &H136 OrElse off = &H137 Then Return
                 If (off And Not 1) = &H132 Then
                     Dim old = ReadIO16(&H132)
                     Dim pair = If((off And 1) = 0, (old And &HFF00US) Or CUShort(value),

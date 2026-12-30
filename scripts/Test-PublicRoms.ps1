@@ -2,7 +2,7 @@
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
-      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$AllCurrent)
+      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -14,6 +14,7 @@ if ($AllCurrent) {
     $IncludeRasterPalette = $true
     $IncludeKeypad = $true
     $IncludeStop = $true
+    $IncludeLinkGpio = $true
 }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -127,6 +128,17 @@ try {
         Invoke-Check -Arguments @('--keypad-rom', (Join-Path $scratch 'tellinglys.gba')) `
             -RequiredLines @('Telling LYs: spread and fixed-line verdicts PASS (HLE)')
     }
+    if ($IncludeLinkGpio) {
+        Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkGPIO_demo.gba' `
+            'LinkGPIO_demo.gba' '4b6db51c35968d3258a252d8d30011472fe16cfccd19dc8fce4b8d8ffefecdf6'
+        Invoke-Check -Arguments @('--link-gpio', (Join-Path $scratch 'LinkGPIO_demo.gba')) -RequiredLines @(
+            'GPIO pin and access checks: 27 passed',
+            'GPIO standalone: 12/12 guest screens',
+            'GPIO loopback: PASS (high, fall, second fall, guest counter reset)',
+            'GPIO paired ROMs: 11/11 observations; restored endpoints identical',
+            'STOP via peer SO to SI: 4/4 guest paths'
+        )
+    }
     $suite = Join-Path $scratch 'suite.gba'
     Expand-Rom 'mgba-r83.zip' 'suite.gba' 'suite.gba' 524288
     if ($IncludeWindowRoms) {
@@ -208,6 +220,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeLinkGpio) {
+            'Link GPIO: **12/12** standalone screens, **11/11** paired observations, loopback and **4/4** peer-driven STOP wakes passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }
