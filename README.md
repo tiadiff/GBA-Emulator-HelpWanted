@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Colour effects can change partway across a scanline
+
+On `main`, a game can stream alpha or brightness coefficients with DMA and change the remaining pixels without repainting the start of the line. The [Prism Bands diagnostic and results](docs/test-results.md#mid-line-colour-effects) cover 20 timed register fixtures, sparse save-state replay and an original guest ROM. The core keeps its existing 5-bit colour arithmetic; a separate emulator check distinguishes register timing from rounding. The Raster Window download predates this change.
+
 ## Raster windows: edges can move while a line is being drawn
 
 The [Raster Window preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-raster-preview) adds clocked WIN0/WIN1 edges and live layer/effect masks. In the original **Window Loom** demo, a real guest store widens the open window before the beam reaches its old right edge. All three capture checkpoints match an independent pixel sampler and NanoBoyAdvance 1.8.3, up from one match on the previous VB-GBA build. [Test protocol, save-state compatibility and limits](docs/test-results.md#mid-scanline-window-edges).
@@ -88,7 +92,7 @@ The source build now decodes 4- and 8-bit Huffman assets and applies all three G
 | :--- | :--- |
 | Timing | More hardware comparisons for bus contention, prefetch and interrupts |
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
-| Graphics | Mid-fetch OAM/VRAM updates, live layer/palette timing beyond window controls, and physical measurements of the exact HBlank-free fetch cutoff |
+| Graphics | Mid-fetch OAM/VRAM and palette updates, physical measurements of colour rounding and of the exact HBlank-free OBJ cutoff |
 | Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
 | Input | Broader controller support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
@@ -120,7 +124,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 
 ### Saving and upgrading
 
-Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The raster preview writes **v3** slots and reads v1/v2 and previously supported legacy slots. Older executables cannot open v3: back up older slots or use an unused slot before trying the preview. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
+Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The Raster Window preview writes **v3**. Current source still writes v3 when one set of colour-effect registers per saved line is sufficient; it writes **v4** when there are mid-line coefficient or mode changes to retain. Current builds read v1–v4 and previously supported legacy slots. The Raster Window preview cannot open v4; earlier releases cannot open v3 either. Back up old slots or use an unused slot when switching versions. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
 
 Loading a slot preserves the paused/running state. It does not overwrite the on-disk battery save just because you went back in time. The next in-game save can still change it. If an autosave fails, the emulator keeps the pending data for another attempt. The diagnostic modes do not use your normal saves.
 

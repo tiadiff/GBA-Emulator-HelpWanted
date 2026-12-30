@@ -19,7 +19,7 @@ internal static class RasterWindowChecks
         c.LoadTestROM(path,bios);
         return c;
     }
-    private static GBACore Fixture(string rom, Action<GBACore>? setup = null)
+    internal static GBACore Fixture(string rom, Action<GBACore>? setup = null)
     {
         var c = Boot(rom,null);
         c.IsHalted = true; // one CPU clock per StepCycle(false), no interrupts enabled
@@ -43,7 +43,7 @@ internal static class RasterWindowChecks
         HardwareChecks.Advance(c,2);
         return c;
     }
-    private static void At(GBACore c,int line,int clock)
+    internal static void At(GBACore c,int line,int clock)
     {
         for (int n=0; c.Peek16(Io+6)!=line || c.TotalCycles%1232>clock; n++)
         {
@@ -53,7 +53,7 @@ internal static class RasterWindowChecks
         while (c.TotalCycles%1232<clock) c.StepCycle();
         if (c.Peek16(Io+6)!=line || c.TotalCycles%1232!=clock) throw new InvalidDataException("Missed dot");
     }
-    private static bool Row(GBACore c,int line,Func<int,int> wanted)
+    internal static bool Row(GBACore c,int line,Func<int,int> wanted)
     {
         for (int x=0;x<240;x++)
             if (c.FramePixels[line*240+x]!=wanted(x)) return false;

@@ -86,54 +86,6 @@ Partial Public Class GBACore
         frontPixels(pos) = (layer << 16) Or (CInt(color) And &H7FFF)
     End Sub
 
-    Private Shared Function Blend555(a As Integer, b As Integer, eva As Integer, evb As Integer) As Integer
-        Dim r = Math.Min(31, (((a And 31) * eva) + ((b And 31) * evb)) >> 4)
-        Dim g = Math.Min(31, ((((a >> 5) And 31) * eva) + (((b >> 5) And 31) * evb)) >> 4)
-        Dim blue = Math.Min(31, ((((a >> 10) And 31) * eva) + (((b >> 10) And 31) * evb)) >> 4)
-        Return r Or (g << 5) Or (blue << 10)
-    End Function
-
-    Private Shared Function Fade555(color As Integer, evy As Integer, lighten As Boolean) As Integer
-        Dim distance = If(lighten, color Xor &H7FFF, color)
-        Dim dr = ((distance And 31) * evy) >> 4
-        Dim dg = (((distance >> 5) And 31) * evy) >> 4
-        Dim db = ((distance >> 10) * evy) >> 4
-        Dim delta = dr Or (dg << 5) Or (db << 10)
-        Return If(lighten, color + delta, color - delta)
-    End Function
-
-    Private Sub ResolveLineColors(y As Integer)
-        Dim ctrl As Integer = blendControl(y)
-        Dim mode = (ctrl >> 6) And 3
-        Dim first = ctrl And 63
-        Dim second = (ctrl >> 8) And 63
-        Dim eva = Math.Min(16, CInt(blendAlpha(y)) And 31)
-        Dim evb = Math.Min(16, (CInt(blendAlpha(y)) >> 8) And 31)
-        Dim evy = Math.Min(16, CInt(blendY(y)) And 31)
-        For pos = y * 240 To y * 240 + 239
-            Dim top = frontPixels(pos)
-            Dim color = top And &H7FFF
-            If ctrl <> 0 Then
-                Dim layer = top >> 16
-                Dim lower = behindPixels(pos)
-                Dim secondVisible = ((lower >> 16) And second) <> 0
-                ' L'alpha forzato di un OBJ semitrasparente precede il permesso
-                ' SFX della finestra. Occorre comunque il secondo target visibile.
-                If (layer And SemiTransparent) <> 0 AndAlso secondVisible Then
-                    color = Blend555(color, lower, eva, evb)
-                ElseIf (WinMaskCache(pos) And 32) <> 0 AndAlso (layer And first) <> 0 Then
-                    If mode = 1 AndAlso secondVisible Then
-                        color = Blend555(color, lower, eva, evb)
-                    ElseIf mode >= 2 Then
-                        color = Fade555(color, evy, mode = 2)
-                    End If
-                End If
-            End If
-            ' Espansione RGB ed eventuale correzione cromatica solo dopo il mixer.
-            FramePixels(pos) = GBAtoARGB(CUShort(color))
-        Next
-    End Sub
-
     Private Function GBAtoARGB(c As UShort) As Integer
         Dim r = c And &H1F
         Dim g = (c >> 5) And &H1F

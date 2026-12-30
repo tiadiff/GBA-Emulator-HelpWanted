@@ -1,8 +1,17 @@
 # Run from any directory on Windows with the .NET 8 SDK. With -Runner, validate
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
-param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows)
+param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
+      [switch]$IncludeRasterEffects, [switch]$AllCurrent)
 
+if ($AllCurrent) {
+    $IncludeCodecRom = $true
+    $IncludeAffineRom = $true
+    $IncludeWindowRoms = $true
+    $IncludeSpriteFetch = $true
+    $IncludeRasterWindows = $true
+    $IncludeRasterEffects = $true
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -69,6 +78,15 @@ try {
             'Raster window bus fixtures: 21/21',
             'Between-phase slot: reference row PASS, frame and state identical',
             'Window Loom frames: 3/3 (HLE; two distinct poses)'
+        )
+    }
+
+    if ($IncludeRasterEffects) {
+        Invoke-Check -Arguments @('--raster-effects') -RequiredLines @(
+            'Raster colour bus fixtures: 20/20',
+            'Slot paths: uniform v3 PASS, split v4 PASS, replay identical, return to v3 PASS',
+            'Dense 239-boundary row and restore: PASS',
+            'Prism Bands frames: 5/5 (HLE; four distinct inputs)'
         )
     }
 
@@ -146,6 +164,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeRasterWindows) {
             'Raster windows: **21/21** timed bus fixtures; mid-dot slot replay and all **3/3** Window Loom captures passed.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeRasterEffects) {
+            'Colour raster: **20/20** timed bus fixtures; sparse-slot, dense-row and Prism Bands checks passed. DMA position and colour rounding are reported separately.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

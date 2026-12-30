@@ -98,6 +98,7 @@ Partial Public Class GBACore
     End Sub
 
     Private Sub LatchBlend(y As Integer)
+        blendCounts(y) = 0
         blendControl(y) = ReadIO16(&H50UI)
         blendAlpha(y) = ReadIO16(&H52UI)
         blendY(y) = ReadIO16(&H54UI)

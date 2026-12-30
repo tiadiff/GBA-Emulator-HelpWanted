@@ -138,7 +138,8 @@ Partial Public Class GBACore
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
-    Private Const SlotVersion As Integer = 3
+    Private Const SlotVersion As Integer = 4
+    Private Const WindowSlotVersion As Integer = 3
     Private Const DigestSize As Integer = 32
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
     Private Const HleStateV1 As UInteger = &H31454C48UI ' HLE1
@@ -152,11 +153,13 @@ Partial Public Class GBACore
         If APU Is Nothing Then Throw New InvalidOperationException("Nessuna partita da salvare.")
         Using stream As New MemoryStream(1024 * 1024)
             Using writer As New BinaryWriter(stream)
+                ' Non promuovere inutilmente i vecchi giochi al nuovo formato.
+                Dim version = If(RequiresBlendSlot(), SlotVersion, WindowSlotVersion)
                 writer.Write(SlotMagic)
-                writer.Write(SlotVersion)
+                writer.Write(version)
                 writer.Write(cartridgeId)
                 writer.Write(FirmwareId())
-                TransferState(New StateStream(writer), legacy:=False)
+                TransferState(New StateStream(writer), legacy:=False, version:=version)
                 Using sha = SHA256.Create()
                     writer.Write(sha.ComputeHash(stream.GetBuffer(), 0, CInt(stream.Length)))
                 End Using
@@ -223,7 +226,7 @@ Partial Public Class GBACore
 
     ' Conserva l'ordine del formato storico fino a IsHalted. Le versioni successive
     ' hanno aggiunto i latch del bus, il clock e la continuazione delle SWI.
-    Private Sub TransferState(state As StateStream, legacy As Boolean, Optional version As Integer = SlotVersion)
+    Private Sub TransferState(state As StateStream, legacy As Boolean, version As Integer)
         For Each data As Array In {WRAM, IRAM, PaletteRAM, VRAM, OAM, IO, SRAM, EEPROMData, FlashData}
             state.Block(data)
         Next
@@ -293,6 +296,11 @@ Partial Public Class GBACore
             TransferWindowRaster(state)
         ElseIf state.Reading Then
             RestoreOldWindowRaster()
+        End If
+        If version >= 4 Then
+            TransferBlendRaster(state)
+        ElseIf state.Reading Then
+            Array.Clear(blendCounts)
         End If
     End Sub
 
