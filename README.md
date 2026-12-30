@@ -56,6 +56,10 @@ With the [Link Ledger preview for Windows](https://github.com/tiadiff/GBA-Emulat
 
 Try the [original Link Ledger cartridge](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/download/vb-gba-link-ledger-preview/VB-GBA-Link-Ledger.gba) in all seats. In each game, A adds one and B adds four. The **COLD BOOT** row shows the value actually read from SRAM when the cartridge started, while **CABLE** shows the live counters received from the other seats. **F4** writes pending cartridge changes now; **F5/F9** are separate full-machine checkpoints. [Cold starts, failure handling and file compatibility](docs/test-results.md#linked-cartridge-progress).
 
+### Reopen a saved team after moving the ROMs
+
+The [Reopen Team preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-reopen-team-preview) adds **File → Riapri squadra salvata…**. Open a closed cartridge-progress archive, choose your local ROM folder and click **Cerca ROM**. The panel identifies the cartridges by their contents, not their filenames, and lists the matched file for each seat. Click **Avvia squadra** only when every seat is ready. Identical cartridges can share a ROM file without sharing their progress. This is a cold boot from the in-game saves, not a full-machine checkpoint. [Search scope, examples and tests](docs/test-results.md#reopening-a-saved-team).
+
 ### Build a new team from saved players
 
 In the [Team Builder preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-team-builder-preview), choose **File → Componi squadra dai salvataggi…**. Open a closed cartridge archive and add the seats you want. You can open another archive without clearing the list. Move players up or down, then **Crea nuovo archivio…** to create a separate two-, three- or four-seat team. The first entry becomes P1. **Avvia squadra…** verifies the ROMs, asks only once for identical cartridges, and cold-boots the new team. No source archive or old checkpoint is overwritten. [Examples and tests](docs/test-results.md#composing-a-team-from-saved-seats).

@@ -62,11 +62,14 @@ Public Class Form1
         Next
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), persistentItem)
         Dim exchangeItem As New ToolStripMenuItem("Scambio salvataggi di cartuccia…")
-        AddHandler exchangeItem.Click, Sub() ShowCartridgeTool(Nothing, compose:=False)
+        AddHandler exchangeItem.Click, Sub() ShowCartridgeTool(Nothing, CartridgePanel.Exchange)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), exchangeItem)
         Dim teamItem As New ToolStripMenuItem("Componi squadra dai salvataggi…")
-        AddHandler teamItem.Click, Sub() ShowCartridgeTool(Nothing, compose:=True)
+        AddHandler teamItem.Click, Sub() ShowCartridgeTool(Nothing, CartridgePanel.Compose)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), teamItem)
+        Dim reopenItem As New ToolStripMenuItem("Riapri squadra salvata…")
+        AddHandler reopenItem.Click, Sub() ShowCartridgeTool(Nothing, CartridgePanel.Reopen)
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), reopenItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
         AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
@@ -147,12 +150,21 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        If args(1) = "--reopen-team" Then
+            If args.Length > 4 Then
+                StatusLabelStatus.Text = "Uso: --reopen-team [archivio.gbacarts [cartella ROM]]"
+                Return
+            End If
+            ShowCartridgeTool(If(args.Length >= 3, args(2), Nothing), CartridgePanel.Reopen, If(args.Length = 4, args(3), Nothing))
+            BeginInvoke(Sub() Close())
+            Return
+        End If
         If args(1) = "--cartridge-exchange" OrElse args(1) = "--team-builder" Then
             If args.Length > 3 Then
                 StatusLabelStatus.Text = "Uso: " & args(1) & " [archivio.gbacarts]"
                 Return
             End If
-            ShowCartridgeTool(If(args.Length = 3, args(2), Nothing), compose:=(args(1) = "--team-builder"))
+            ShowCartridgeTool(If(args.Length = 3, args(2), Nothing), If(args(1) = "--team-builder", CartridgePanel.Compose, CartridgePanel.Exchange))
             BeginInvoke(Sub() Close())
             Return
         End If
@@ -247,18 +259,30 @@ Public Class Form1
         ResumeEmulation()
     End Sub
 
-    Private Sub ShowCartridgeTool(archive As String, compose As Boolean)
+    Private Enum CartridgePanel
+        Exchange
+        Compose
+        Reopen
+    End Enum
+
+    Private Sub ShowCartridgeTool(archive As String, kind As CartridgePanel, Optional folder As String = Nothing)
         Dim resumeSolo = EmulationRunning, resumeAutosave = SaveTimer.Enabled
         Try
             SaveTimer.Stop()
             PauseForFileAccess()
             If resumeSolo Then Emulator.APU?.StopAudio()
-            Using panel As Form = If(compose, DirectCast(New CartridgeTeamForm(archive), Form), New CartridgeExchangeForm(archive))
+            Dim panel As Form
+            Select Case kind
+                Case CartridgePanel.Reopen : panel = New ReopenTeamForm(archive, folder)
+                Case CartridgePanel.Compose : panel = New CartridgeTeamForm(archive)
+                Case Else : panel = New CartridgeExchangeForm(archive)
+            End Select
+            Using panel
                 panel.Icon = Me.Icon
                 panel.ShowDialog(Me)
             End Using
         Catch ex As Exception
-            MessageBox.Show(Me, ex.Message, If(compose, "Componi squadra", "Scambio salvataggi"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            MessageBox.Show(Me, ex.Message, "Progressi di cartuccia", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         Finally
             If resumeAutosave Then SaveTimer.Start()
             If resumeSolo Then

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--team-roms" or "--test-team-reopen", ..]) return CartridgeChecks.RunTeamRomSearch(args);
 if (args is ["--cartridge-team" or "--test-cartridge-team", ..]) return CartridgeChecks.RunTeam(args);
 if (args is ["--cartridge-list" or "--cartridge-import" or "--cartridge-export" or "--test-cartridge-exchange", ..])
     return CartridgeChecks.RunCartridgeExchange(args);
@@ -65,6 +66,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       " + CartridgeChecks.LinkBatteryUsage);
     Console.Error.WriteLine("       " + CartridgeChecks.ExchangeUsage);
     Console.Error.WriteLine("       " + CartridgeChecks.TeamUsage);
+    Console.Error.WriteLine("       " + CartridgeChecks.ReopenUsage);
     Console.Error.WriteLine("       HeadlessTest --keypad");
     Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");
