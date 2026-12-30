@@ -9,7 +9,9 @@ Partial Public Class GBACore
         Public WaveOut As WaveOutEvent
         Public WaveProvider As BufferedWaveProvider
 
-        Private Const SAMPLE_RATE As Integer = 44100
+        ' Osservatore host opzionale; non viene serializzato e non svuota la coda del core.
+        Friend PcmObserver As Action(Of Long, Integer, Short, Short)
+        Friend Const SAMPLE_RATE As Integer = 44100
         Private Const CpuRate As Integer = 16777216
         Private fsCycleAccumulator As Integer
         Private fsStep As Integer
@@ -213,7 +215,7 @@ Partial Public Class GBACore
                     ClockSequencer()
                 End If
                 If (fsCycleAccumulator And (period - 1)) = 0 Then
-                    OutputHeldSample(pwmElapsed)
+                    OutputHeldSample(pwmElapsed, cycles)
                     pwmElapsed = 0
                     Dim l As Single = 0
                     Dim r As Single = 0
@@ -233,7 +235,7 @@ Partial Public Class GBACore
 
         ' Ricampionamento con accumulatore intero: integra il segnale tenuto
         ' tra due fronti PWM, dividendo un intervallo se attraversa il confine PCM.
-        Private Sub OutputHeldSample(clocks As Integer)
+        Private Sub OutputHeldSample(clocks As Integer, clocksAfter As Integer)
             Dim ticks = clocks * SAMPLE_RATE
             While ticks > 0
                 Dim portion = Math.Min(ticks, CpuRate - outputPhase)
@@ -242,7 +244,7 @@ Partial Public Class GBACore
                 outputPhase += portion
                 ticks -= portion
                 If outputPhase = CpuRate Then
-                    OutputSampleToNAudio(CSng(leftAccum / CpuRate), CSng(rightAccum / CpuRate))
+                    OutputSampleToNAudio(CSng(leftAccum / CpuRate), CSng(rightAccum / CpuRate), clocksAfter, ticks)
                     UpdateOscilloscope()
                     outputPhase = 0
                     leftAccum = 0
@@ -306,7 +308,7 @@ Partial Public Class GBACore
         Private lpRightOut As Single = 0
         Private Const LPF_ALPHA As Single = 0.45F ' Approssimazione per fc=4kHz a 44100Hz
 
-        Private Sub OutputSampleToNAudio(left As Single, right As Single)
+        Private Sub OutputSampleToNAudio(left As Single, right As Single, clocksAfter As Integer, tailTicks As Integer)
             ' Filtro Passa-Alto (Rimuove il Bias DC per evitare clipping catastrofici)
             dcLeftOut = left - dcLeftIn + HPF_ALPHA * dcLeftOut
             dcLeftIn = left
@@ -327,6 +329,10 @@ Partial Public Class GBACore
             If r_sample < -32768 Then r_sample = -32768
             If r_sample > 32767 Then r_sample = 32767
 
+            If PcmObserver IsNot Nothing Then
+                ' L'evento cade tailTicks prima del fronte PWM, in unità di 1/SAMPLE_RATE di clock ARM.
+                PcmObserver(Core.TotalCycles - clocksAfter, tailTicks, CShort(l_sample), CShort(r_sample))
+            End If
             SampleBuffer.Add(CByte(l_sample And &HFF))
             SampleBuffer.Add(CByte((l_sample >> 8) And &HFF))
             SampleBuffer.Add(CByte(r_sample And &HFF))

@@ -1,3 +1,5 @@
+Imports System.Diagnostics
+Imports NAudio.Wave
 Imports System.Drawing.Drawing2D
 Imports System.Drawing.Imaging
 Imports System.Runtime.InteropServices
@@ -9,7 +11,17 @@ Friend NotInheritable Class LocalLinkForm
 
     Private ReadOnly parentCore, childCore As GBACore
     Private ReadOnly cable As GBACore.MultiplayerCable
-    Private ReadOnly clock As New System.Windows.Forms.Timer With {.Interval = 16}
+    Private ReadOnly clock As New System.Windows.Forms.Timer With {.Interval = 8}
+    Private Const FrameClocks As Integer = 280896
+    Private Const FrameSeconds As Double = FrameClocks / 16777216.0
+    Private lastTick As Long
+    Private frameDebt As Double
+    Private ReadOnly monitor As LocalLinkAudio
+    Private speaker As WaveOutEvent
+    Private outputStarted As Boolean
+    Private listener As LocalLinkAudio.Source
+    Private ReadOnly audioButton As New ToolStripDropDownButton()
+    Private audioNotice As String = ""
     Private ReadOnly parentScreen, childScreen As New LinkScreen()
     Private ReadOnly status As New Label()
     Private parentKeys, childKeys As Integer
@@ -30,6 +42,8 @@ Friend NotInheritable Class LocalLinkForm
         parentCore = Boot(parentRom, bios)
         childCore = Boot(childRom, bios)
         cable = GBACore.MultiplayerCable.Connect(parentCore, childCore)
+        monitor = cable.OpenAudioMonitor()
+        listener = If(ConfigManager.CurrentConfig.EnableAudio, LocalLinkAudio.Source.Both, LocalLinkAudio.Source.Muted)
 
         initialDirectory = IO.Path.GetDirectoryName(IO.Path.GetFullPath(parentRom))
         suggestedName = IO.Path.GetFileNameWithoutExtension(parentRom) & "-coppia.gbalink"
@@ -53,7 +67,15 @@ Friend NotInheritable Class LocalLinkForm
         AddHandler saveButton.Click, Sub() ChooseCheckpoint(save:=True)
         AddHandler loadButton.Click, Sub() ChooseCheckpoint(save:=False)
         AddHandler pauseButton.Click, Sub() TogglePause()
-        toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton})
+        For Each value In [Enum].GetValues(Of LocalLinkAudio.Source)()
+            Dim choice = value
+            Dim item As New ToolStripMenuItem(SourceName(choice)) With {.Tag = choice}
+            AddHandler item.Click, Sub() SetListener(choice)
+            audioButton.DropDownItems.Add(item)
+        Next
+        audioButton.ToolTipText = "Uscita stereo locale · F6 cambia ascolto"
+        UpdateAudioMenu()
+        toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton, New ToolStripSeparator(), audioButton})
         Me.Controls.Add(toolbar)
 
         Dim title = Caption("VB-GBA   /   MULTIPLAYER LOCALE     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
@@ -90,23 +112,117 @@ Friend NotInheritable Class LocalLinkForm
 
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
+        StartSessionClock()
+    End Sub
+
+    Private Shared Function SourceName(value As LocalLinkAudio.Source) As String
+        Select Case value
+            Case LocalLinkAudio.Source.Both : Return "Entrambi"
+            Case LocalLinkAudio.Source.Parent : Return "Solo P1"
+            Case LocalLinkAudio.Source.Child : Return "Solo P2"
+            Case Else : Return "Muto"
+        End Select
+    End Function
+
+    Private Sub UpdateAudioMenu()
+        audioButton.Text = "Audio: " & SourceName(listener) & " (F6)"
+        For Each item As ToolStripMenuItem In audioButton.DropDownItems
+            item.Checked = DirectCast(item.Tag, LocalLinkAudio.Source) = listener
+        Next
+    End Sub
+
+    Private Sub SetListener(value As LocalLinkAudio.Source)
+        listener = value
+        UpdateAudioMenu()
+        If clock.Enabled Then OpenSpeaker()
+    End Sub
+
+    Private Sub CloseSpeaker()
+        monitor?.StopOutput()
+        Dim old = speaker
+        speaker = Nothing
+        outputStarted = False
+        If old Is Nothing Then Return
+        RemoveHandler old.PlaybackStopped, AddressOf PlaybackEnded
+        Try
+            ' Dispose chiama waveOutReset: Pause da solo lascerebbe i vecchi buffer nel driver.
+            old.Dispose()
+        Catch ex As Exception
+            audioNotice = "Audio non disponibile: " & ex.Message
+        End Try
+    End Sub
+
+    Private Sub PlaybackEnded(sender As Object, e As StoppedEventArgs)
+        ' WaveOutEvent è costruito sul thread WinForms; ignora notifiche di una sessione già chiusa.
+        If Not Object.ReferenceEquals(sender, speaker) Then Return
+        AudioUnavailable(If(e.Exception?.Message, "uscita arrestata"))
+    End Sub
+
+    Private Sub AudioUnavailable(detail As String)
+        CloseSpeaker()
+        audioNotice = "Audio non disponibile (F6 per riprovare): " & detail
+        status.Text = audioNotice
+    End Sub
+
+    Private Sub OpenSpeaker()
+        CloseSpeaker()
+        audioNotice = ""
+        If listener = LocalLinkAudio.Source.Muted Then Return
+        Try
+            Dim volume = ConfigManager.CurrentConfig.Volume
+            If Not Single.IsFinite(volume) Then volume = 1.0F
+            Dim stream = monitor.BeginOutput(listener, Math.Clamp(volume, 0.0F, 1.0F))
+            speaker = New WaveOutEvent With {.DesiredLatency = 60, .NumberOfBuffers = 3}
+            AddHandler speaker.PlaybackStopped, AddressOf PlaybackEnded
+            speaker.Init(stream)
+        Catch ex As Exception
+            AudioUnavailable(ex.Message)
+        End Try
+    End Sub
+
+    Private Sub StartSessionClock()
+        OpenSpeaker()
+        frameDebt = 0
+        lastTick = Stopwatch.GetTimestamp()
         clock.Start()
+    End Sub
+
+    Private Sub StartBufferedAudio()
+        If speaker Is Nothing OrElse outputStarted OrElse monitor.QueuedBytes < 8192 Then Return
+        Try
+            speaker.Play()
+            outputStarted = True
+        Catch ex As Exception
+            AudioUnavailable(ex.Message)
+        End Try
     End Sub
 
     Private Sub AdvancePair(sender As Object, e As EventArgs)
         Try
             parentCore.KeyState = CUShort(&H3FF Xor parentKeys)
             childCore.KeyState = CUShort(&H3FF Xor childKeys)
-            Dim readyFrames = cable.Advance(280896, draw:=True)
+            ' Un tick di Windows non dura necessariamente un frame. Non accumulare
+            ' secondi di recupero dopo un dialogo, una sospensione o una macchina lenta.
+            Dim now = Stopwatch.GetTimestamp()
+            frameDebt = Math.Min(frameDebt + (now - lastTick) / CDbl(Stopwatch.Frequency), 3 * FrameSeconds)
+            lastTick = now
+            Dim readyFrames As Integer = 0
+            While frameDebt >= FrameSeconds
+                readyFrames = readyFrames Or cable.Advance(FrameClocks, draw:=True)
+                frameDebt -= FrameSeconds
+            End While
+            StartBufferedAudio()
             If (readyFrames And 1) <> 0 Then parentScreen.Present(parentCore.FramePixels)
             If (readyFrames And 2) <> 0 Then childScreen.Present(childCore.FramePixels)
             ticks += 1
             If ticks Mod 15 = 1 Then
                 Dim link = If(cable.Ready, "Cavo pronto", "Cavo in attesa")
-                status.Text = $"{link}    ·    Scambi completati: {cable.CompletedTransfers:N0}    ·    Audio disattivato; nessun salvataggio batteria."
+                Dim sound = If(audioNotice <> "", audioNotice, If(outputStarted, "Stereo 44,1 kHz", If(listener = LocalLinkAudio.Source.Muted, "Muto", "Avvio audio…")))
+                status.Text = $"{link}    ·    Scambi completati: {cable.CompletedTransfers:N0}    ·    {sound}"
             End If
         Catch ex As Exception
             clock.Stop()
+            CloseSpeaker()
             status.Text = "Sessione interrotta: " & ex.Message
         End Try
     End Sub
@@ -114,17 +230,19 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub TogglePause()
         If clock.Enabled Then
             clock.Stop()
+            CloseSpeaker()
             pauseButton.Text = "Riprendi (F8)"
             status.Text = $"In pausa    ·    Scambi completati: {cable.CompletedTransfers:N0}"
         Else
             pauseButton.Text = "Pausa (F8)"
-            clock.Start()
+            StartSessionClock()
         End If
     End Sub
 
     Private Sub ChooseCheckpoint(save As Boolean)
         Dim wasRunning = clock.Enabled
         clock.Stop() ' Anche i timer WinForms possono scattare nel loop di un dialogo modale.
+        CloseSpeaker()
         Try
             Using picker As FileDialog = If(save, DirectCast(New SaveFileDialog With {.OverwritePrompt = True}, FileDialog),
                                             New OpenFileDialog With {.CheckFileExists = True})
@@ -153,14 +271,16 @@ Friend NotInheritable Class LocalLinkForm
             ' Le pressioni fisiche durante il dialogo non vanno consegnate ai giochi.
             parentKeys = 0
             childKeys = 0
-            If wasRunning Then clock.Start()
+            If wasRunning Then StartSessionClock()
         End Try
     End Sub
 
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
-        If keyData = Keys.F5 OrElse keyData = Keys.F8 OrElse keyData = Keys.F9 Then
+        If keyData = Keys.F5 OrElse keyData = Keys.F6 OrElse keyData = Keys.F8 OrElse keyData = Keys.F9 Then
             If (msg.LParam.ToInt64() And &H40000000L) = 0 Then
-                If keyData = Keys.F8 Then
+                If keyData = Keys.F6 Then
+                    SetListener(CType((CInt(listener) + 1) Mod 4, LocalLinkAudio.Source))
+                ElseIf keyData = Keys.F8 Then
                     TogglePause()
                 Else
                     ChooseCheckpoint(save:=(keyData = Keys.F5))
@@ -216,6 +336,7 @@ Friend NotInheritable Class LocalLinkForm
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing Then
             clock.Dispose()
+            CloseSpeaker()
             If cable IsNot Nothing Then cable.Dispose()
         End If
         MyBase.Dispose(disposing)

@@ -50,7 +50,13 @@ The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-Hel
 
 [![Two guest screens: P1 holds A and receives B; P2 holds B and receives A.](docs/images/vb-gba-local-multiplayer.png)](docs/test-results.md#two-player-local-multiplayer)
 
-Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The paired window is silent and does not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+
+### Listen to either player or both
+
+The [Link Duet Windows preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-audio-preview) adds stereo to the two-player window. Choose **Audio** or press **F6** for both games, P1 alone, P2 alone or mute. The mix keeps each game's own left/right channels; a sleeping GBA doesn't silence the one still playing. Pausing or loading a checkpoint also resets the Windows playback queue.
+
+[Download the original Link Duet test cartridge](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/download/vb-gba-link-audio-preview/VB-GBA-Link-Duet.gba) and open it on **both** seats to try it. P1 plays 256 Hz on the left and P2 plays 512 Hz on the right. Hold **A** on either GBA for the next octave, or **B** for a rest. [Listen to the captured stereo WAV](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/download/vb-gba-link-audio-preview/VB-GBA-Link-Duet-stereo.wav) · [PCM checks and implementation limits](docs/test-results.md#local-stereo-and-link-duet).
 
 ### Resume a linked session
 

@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -18,6 +18,7 @@ if ($AllCurrent) {
     $IncludeLinkGpio = $true
     $IncludeMultiplayer = $true
     $IncludeMultiplayerState = $true
+    $IncludeLinkAudio = $true
 }
 if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -69,6 +70,16 @@ try {
         $Runner = Join-Path $out 'HeadlessTest.exe'
     }
     Invoke-Check -Arguments @('--self-test')
+    if ($IncludeLinkAudio) {
+        # Original direct-entry cartridge generated in memory; no device or upstream download.
+        Invoke-Check -Arguments @('--link-audio') -RequiredLines @(
+            'Link audio routing: 4/4 modes, individual stereo PCM and volume matched',
+            'Link audio queues: underrun, bounded overrun, route change, pause and reconnect PASS',
+            'Link audio rewind: discarded future silent; irregular-step PCM byte-identical',
+            'Link audio clocks: STOP, external wake and disabled APU leave the other voice running',
+            'Link Duet guest: two cable roles, reciprocal words, both octaves and rests PASS'
+        )
+    }
     if ($IncludeCodecRom) {
         # This diagnostic is built by the runner; no external ROM or BIOS is needed.
         Invoke-Check -Arguments @('--bios-codecs') -RequiredLines @('BIOS codec fixtures: 40/40 (HLE; guarded output)')
@@ -244,6 +255,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeLinkAudio) {
+            'Link audio: **4/4** stereo routes, silent stale readers, STOP/wake and sample-identical rewind; Link Duet tones checked from PCM.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeMultiplayerState) {

@@ -76,6 +76,7 @@ Partial Public Class GBACore
         Private active, withChild, parentDone, childDone As Boolean
         Private firstWord, secondWord As UShort
         Private exchanges As Long
+        Private monitor As LocalLinkAudio
         Private inAdvance As Boolean
         ' Durate di riferimento mGBA per uno/due partecipanti, in clock ARM.
         ' Includono framing e timeout; non sono nuove misure su console fisica.
@@ -187,7 +188,9 @@ Partial Public Class GBACore
             CheckBoundary()
             inAdvance = True
             Try
-                Return AdvancePair(clocks, draw)
+                Dim frames = AdvancePair(clocks, draw)
+                If monitor IsNot Nothing Then monitor.Commit(target)
+                Return frames
             Finally
                 inAdvance = False
             End Try
@@ -222,6 +225,7 @@ Partial Public Class GBACore
         Public Sub Dispose() Implements IDisposable.Dispose
             If parentCore Is Nothing Then Return
             CheckBoundary()
+            If monitor IsNot Nothing Then monitor.Dispose()
             CancelTransfer()
             parentCore.multiWire = Nothing
             childCore.multiWire = Nothing

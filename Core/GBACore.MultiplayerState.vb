@@ -169,6 +169,8 @@ Partial Public Class GBACore
                 firstWord = wire.WordA
                 secondWord = wire.WordB
                 exchanges = wire.Count
+                ' I campioni già presentati al PC non fanno parte del checkpoint.
+                If monitor IsNot Nothing Then monitor.StopOutput()
             End Using
         End Sub
     End Class
