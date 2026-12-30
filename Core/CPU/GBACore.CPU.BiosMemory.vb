@@ -6,6 +6,11 @@ Partial Public Class GBACore
         AdvanceHardware(BusClocks(address, word, sequential))
     End Sub
 
+    Private Sub BiosStoreWord(address As UInteger, value As UInteger, Optional sequential As Boolean = False)
+        If dmaQueued <> 0 Then ServiceDMA()
+        TimedWordStore(address, value, BusClocks(address, True, sequential))
+    End Sub
+
     Private Const CopyEpilogue As Integer = 34
 
     Private Sub BiosCpuSet(fast As Boolean)
@@ -44,10 +49,10 @@ Partial Public Class GBACore
                 src += size
             End If
             AdvanceHardware(If(fill, 6, 8) + If(word, 0, 1))
-            BiosAccess(dst, word)
             If word Then
-                Write32(dst, value)
+                BiosStoreWord(dst, value)
             Else
+                BiosAccess(dst, False)
                 Write16(dst, CUShort(value))
             End If
             dst += size
@@ -89,8 +94,7 @@ Partial Public Class GBACore
             End If
             AdvanceHardware(If(fill, 5, 7))
             For i = 0 To 7
-                BiosAccess(dst, True, i > 0)
-                Write32(dst, words(i))
+                BiosStoreWord(dst, words(i), sequential:=(i > 0))
                 dst += 4UI
             Next
         Next
@@ -205,8 +209,7 @@ Partial Public Class GBACore
                 bits += outputBits
                 AdvanceHardware(22)
                 If bits = 32 Then
-                    BiosAccess(dst, True)
-                    Write32(dst, result)
+                    BiosStoreWord(dst, result)
                     AdvanceHardware(1)
                     dst += 4UI
                     result = 0

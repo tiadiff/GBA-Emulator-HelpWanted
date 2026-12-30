@@ -70,7 +70,11 @@ Partial Public Class GBACore
                 Dim flags = R(0) And &HFF
                 If (flags And 1) <> 0 Then Array.Clear(WRAM, 0, WRAM.Length)
                 If (flags And 2) <> 0 Then Array.Clear(IRAM, 0, &H7E00) ' Lascia intatti gli ultimi 512 byte (Stack)
-                If (flags And 4) <> 0 Then Array.Clear(PaletteRAM, 0, PaletteRAM.Length)
+                If (flags And 4) <> 0 Then
+                    For offset = 0 To PaletteRAM.Length - 2 Step 2
+                        StorePaletteHalf(offset, 0)
+                    Next
+                End If
                 If (flags And 8) <> 0 Then Array.Clear(VRAM, 0, VRAM.Length)
                 If (flags And 16) <> 0 Then
                     Array.Clear(OAM, 0, OAM.Length)

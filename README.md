@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Palette colours can change during scanout
+
+The [Palette Raster preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-palette-preview) tracks PRAM writes without repainting pixels that have already used the old colour. The top layer and an alpha partner can sample the same palette entry at different times in one pixel. In [Palette Gems](docs/test-results.md#mid-line-palette-ram), the three crystals use just two changing inks. All four captures match an independent emulator in raw RGB; the previous live frame differed at 8,150 pixels. This preview also includes the mid-line colour effects below.
+
 ## Colour effects can change partway across a scanline
 
 On `main`, a game can stream alpha or brightness coefficients with DMA and change the remaining pixels without repainting the start of the line. The [Prism Bands diagnostic and results](docs/test-results.md#mid-line-colour-effects) cover 20 timed register fixtures, sparse save-state replay and an original guest ROM. The core keeps its existing 5-bit colour arithmetic; a separate emulator check distinguishes register timing from rounding. The Raster Window download predates this change.
@@ -92,7 +96,7 @@ The source build now decodes 4- and 8-bit Huffman assets and applies all three G
 | :--- | :--- |
 | Timing | More hardware comparisons for bus contention, prefetch and interrupts |
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
-| Graphics | Mid-fetch OAM/VRAM and palette updates, physical measurements of colour rounding and of the exact HBlank-free OBJ cutoff |
+| Graphics | Mid-fetch OAM/VRAM updates, data-dependent PRAM bus contention, and physical measurements of colour rounding and the short OBJ cutoff |
 | Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
 | Input | Broader controller support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
@@ -124,7 +128,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 
 ### Saving and upgrading
 
-Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The Raster Window preview writes **v3**. Current source still writes v3 when one set of colour-effect registers per saved line is sufficient; it writes **v4** when there are mid-line coefficient or mode changes to retain. Current builds read v1–v4 and previously supported legacy slots. The Raster Window preview cannot open v4; earlier releases cannot open v3 either. Back up old slots or use an unused slot when switching versions. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
+Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The Raster Window preview writes **v3**. The palette preview writes v3 when a single palette and one set of colour registers per saved line suffice, v4 for mid-line mixer changes only, and **v5** when a row needs its palette-write history. The new reader accepts v1–v5 and previously supported legacy slots. The Raster Window preview cannot open v4/v5, and builds predating palette history cannot open v5. Back up old slots or use an unused slot when switching versions. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
 
 Loading a slot preserves the paused/running state. It does not overwrite the on-disk battery save just because you went back in time. The next in-game save can still change it. If an autosave fails, the emulator keeps the pending data for another attempt. The diagnostic modes do not use your normal saves.
 

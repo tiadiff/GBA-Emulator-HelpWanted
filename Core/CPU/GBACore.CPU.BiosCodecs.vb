@@ -50,8 +50,7 @@ Partial Public Class GBACore
                 node = root
                 AdvanceHardware(24)
                 If shift = 32 Then
-                    BiosAccess(dst, True)
-                    Write32(dst, packed)
+                    BiosStoreWord(dst, packed)
                     R(3) = packed
                     dst += 4UI
                     remaining -= 4

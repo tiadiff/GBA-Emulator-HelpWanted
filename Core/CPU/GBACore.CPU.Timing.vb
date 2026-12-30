@@ -161,7 +161,7 @@ Partial Public Class GBACore
 
     ' Solo le istruzioni CPU passano da qui: debugger, DMA e letture interne
     ' delle periferiche non devono fatturare una seconda volta il trasferimento.
-    Private Sub CpuAccess(address As UInteger, word As Boolean, load As Boolean)
+    Private Function BeginCpuAccess(address As UInteger, word As Boolean, load As Boolean) As Integer
         If dmaQueued <> 0 Then ServiceDMA()
         Dim sequential = (address = nextDataAddress)
         Dim clocks = BusClocks(address, word, sequential)
@@ -173,7 +173,11 @@ Partial Public Class GBACore
         Else
             FreeGamePakBus(clocks)
         End If
-        AdvanceHardware(clocks)
+        Return clocks
+    End Function
+
+    Private Sub CpuAccess(address As UInteger, word As Boolean, load As Boolean)
+        AdvanceHardware(BeginCpuAccess(address, word, load))
         ' Una lettura su spazio non decodificato non riserva la fase dati.
         ' Se il DMA acquisisce il bus in quel clock, ne vediamo il latch.
         If dmaQueued <> 0 AndAlso load AndAlso address >= &H10000000UI Then ServiceDMA()
@@ -205,7 +209,6 @@ Partial Public Class GBACore
     End Sub
 
     Private Sub CpuWrite32(address As UInteger, value As UInteger)
-        CpuAccess(address, True, False)
-        Write32(address, value)
+        TimedWordStore(address, value, BeginCpuAccess(address, True, False))
     End Sub
 End Class

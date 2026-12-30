@@ -6,11 +6,6 @@ Partial Public Class GBACore
     Private ReadOnly blendAlpha(159) As UShort
     Private ReadOnly blendY(159) As UShort
 
-    Private Function LineColor(y As Integer, offset As Integer) As UShort
-        Dim address = y * 1024 + offset
-        Return CUShort(linePalettes(address) Or (CUShort(linePalettes(address + 1)) << 8))
-    End Function
-
     ' La valutazione OBJ avviene sulla riga precedente. Raggruppiamo le righe
     ' consecutive con la stessa OAM: normalmente basta una copia per frame.
     Private ReadOnly oamSnapshots(159)() As Byte
@@ -38,7 +33,7 @@ Partial Public Class GBACore
         LatchSprites(0)
         Array.Clear(swapGreen)
         For y = 0 To 159
-            Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
+            ResetPaletteLine(y)
             LatchBlend(y)
             LatchObjInterval(y)
         Next
@@ -123,7 +118,7 @@ Partial Public Class GBACore
         WININ_Line(y) = CUShort(IO(&H48) Or (CUShort(IO(&H49)) << 8))
         WINOUT_Line(y) = CUShort(IO(&H4A) Or (CUShort(IO(&H4B)) << 8))
         MOSAIC_Line(y) = CUShort(IO(&H4C) Or (CUShort(IO(&H4D)) << 8))
-        Array.Copy(PaletteRAM, 0, linePalettes, y * 1024, 1024)
+        ResetPaletteLine(y)
         ' L'abilitazione BG richiede due linee, la disabilitazione è immediata.
         Dim display = ReadIO16(0)
         Dim effective = display And (&HE0FFUS Or (bgHistory(0) And bgHistory(1) And &HF00US))

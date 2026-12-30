@@ -2,7 +2,7 @@
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
-      [switch]$IncludeRasterEffects, [switch]$AllCurrent)
+      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -11,6 +11,7 @@ if ($AllCurrent) {
     $IncludeSpriteFetch = $true
     $IncludeRasterWindows = $true
     $IncludeRasterEffects = $true
+    $IncludeRasterPalette = $true
 }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -87,6 +88,15 @@ try {
             'Slot paths: uniform v3 PASS, split v4 PASS, replay identical, return to v3 PASS',
             'Dense 239-boundary row and restore: PASS',
             'Prism Bands frames: 5/5 (HLE; four distinct inputs)'
+        )
+    }
+
+    if ($IncludeRasterPalette) {
+        Invoke-Check -Arguments @('--raster-palette') -RequiredLines @(
+            'Palette bus fixtures: 22/22',
+            'Palette slots: uniform v3 PASS, effects v4 PASS, palette v5 PASS, replay identical, old histories cleared',
+            'All 480 sample phases, restored: PASS',
+            'Palette Gems frames: 4/4 (HLE; three distinct poses)'
         )
     }
 
@@ -168,6 +178,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeRasterEffects) {
             'Colour raster: **20/20** timed bus fixtures; sparse-slot, dense-row and Prism Bands checks passed. DMA position and colour rounding are reported separately.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeRasterPalette) {
+            'Palette RAM: **22/22** timed bus fixtures, split CPU/DMA word writes, dense and mid-dot restores, and all **4/4** full-frame Palette Gems checkpoints passed.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

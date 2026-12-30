@@ -21,7 +21,10 @@ Partial Public Class GBACore
                 End If
                 Write16(address, CUShort(value And &HFFFFUI))
                 Write16(address + 2UI, CUShort(value >> 16))
-            Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1 : PaletteRAM(a + 2) = b2 : PaletteRAM(a + 3) = b3
+            Case &H5
+                Dim a = CInt(address And &H3FCUI)
+                StorePaletteHalf(a, CUShort(value And &HFFFFUI))
+                StorePaletteHalf(a + 2, CUShort(value >> 16))
             Case &H6
                 Dim a = VideoAddress(address)
                 If a < 0 Then Return
@@ -173,7 +176,7 @@ Partial Public Class GBACore
                 End If
             Case &H2 : Dim a = CInt(address And &H3FFFF) : WRAM(a) = b0 : WRAM(a + 1) = b1
             Case &H3 : Dim a = CInt(address And &H7FFF) : IRAM(a) = b0 : IRAM(a + 1) = b1
-            Case &H5 : Dim a = CInt(address And &H3FF) : PaletteRAM(a) = b0 : PaletteRAM(a + 1) = b1
+            Case &H5 : StorePaletteHalf(CInt(address And &H3FEUI), value)
             Case &H6
                 Dim a = VideoAddress(address)
                 If a < 0 Then Return
@@ -251,8 +254,7 @@ Partial Public Class GBACore
                 If off >= &H28 AndAlso off < &H40 Then UpdateAffineOrigin(off)
                 If off = 2 Then UpdateGreenSwap()
             Case &H5
-                Dim a = CInt(address And &H3FF) And Not 1
-                PaletteRAM(a) = value : PaletteRAM(a + 1) = value
+                StorePaletteHalf(CInt(address And &H3FEUI), CUShort(CUInt(value) * &H101UI))
             Case &H6
                 Dim a = VideoAddress(address)
                 If a < 0 Then Return

@@ -9,7 +9,7 @@ Partial Public Class GBACore
     Private ReadOnly objPaletteOffset(38399) As UShort
     Private ReadOnly objAttributes(38399) As Byte
 
-    ' Colore BGR555 nei 15 bit bassi, maschera di livello nei bit 16..21.
+    ' BGR555 oppure indice palette con bit 15 alto; i bit superiori identificano il layer.
     ' Solo il secondo pixel visibile può contribuire alla trasparenza.
     Private ReadOnly frontPixels(38399) As Integer
     Private ReadOnly behindPixels(38399) As Integer
@@ -35,7 +35,7 @@ Partial Public Class GBACore
 
         ' Disegna il colore di sfondo (Backdrop) - Colore 0 della Palette
         For y As Integer = 0 To 159
-            Dim backdrop = (LayerBackdrop << 16) Or (CInt(LineColor(y, 0)) And &H7FFF)
+            Dim backdrop = (LayerBackdrop << 16) Or CInt(LineColor(y, 0))
             Array.Fill(frontPixels, backdrop, y * 240, 240)
         Next
 
@@ -70,6 +70,7 @@ Partial Public Class GBACore
                 Array.Fill(FramePixels, -1, y * 240, 240)
                 Continue For
             End If
+            If palCounts(y) <> 0 Then ResolvePaletteLine(y)
             ResolveLineColors(y)
             For pair = y * 120 To y * 120 + 119
                 If Not swapGreen(pair) Then Continue For
@@ -83,7 +84,7 @@ Partial Public Class GBACore
 
     Private Sub PutLayer(pos As Integer, color As UShort, layer As Integer)
         behindPixels(pos) = frontPixels(pos)
-        frontPixels(pos) = (layer << 16) Or (CInt(color) And &H7FFF)
+        frontPixels(pos) = (layer << 16) Or CInt(color)
     End Sub
 
     Private Function GBAtoARGB(c As UShort) As Integer

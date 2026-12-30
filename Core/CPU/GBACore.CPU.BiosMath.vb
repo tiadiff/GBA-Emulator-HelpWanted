@@ -189,10 +189,8 @@ Partial Public Class GBACore
                 Dim refX = CLng(originX) - CLng(pa) * centerX - CLng(pb) * centerY
                 Dim refY = CLng(originY) - CLng(pc) * centerX - CLng(pd) * centerY
                 AdvanceHardware(18 + 2 * (AffineMulExtra(centerX) + AffineMulExtra(centerY)))
-                BiosAccess(dst, True)
-                Write32(dst, CUInt(refX And &HFFFFFFFFL))
-                BiosAccess(dst + 4UI, True, sequential:=True)
-                Write32(dst + 4UI, CUInt(refY And &HFFFFFFFFL))
+                BiosStoreWord(dst, CUInt(refX And &HFFFFFFFFL))
+                BiosStoreWord(dst + 4UI, CUInt(refY And &HFFFFFFFFL), sequential:=True)
                 dst += 8UI
                 R(3) = CUInt(pa)
             End If

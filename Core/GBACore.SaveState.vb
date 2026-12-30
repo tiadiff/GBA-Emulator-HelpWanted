@@ -138,7 +138,9 @@ Partial Public Class GBACore
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
-    Private Const SlotVersion As Integer = 4
+    Private Const SlotVersion As Integer = 5
+    Private Const BlendSlotVersion As Integer = 4
+    Private Const MaxSlotBytes As Integer = 4 * 1024 * 1024
     Private Const WindowSlotVersion As Integer = 3
     Private Const DigestSize As Integer = 32
     Private Const ClockStateV1 As UInteger = &H314B4C43UI ' CLK1
@@ -154,12 +156,13 @@ Partial Public Class GBACore
         Using stream As New MemoryStream(1024 * 1024)
             Using writer As New BinaryWriter(stream)
                 ' Non promuovere inutilmente i vecchi giochi al nuovo formato.
-                Dim version = If(RequiresBlendSlot(), SlotVersion, WindowSlotVersion)
+                Dim version = If(RequiresPaletteSlot(), SlotVersion, If(RequiresBlendSlot(), BlendSlotVersion, WindowSlotVersion))
                 writer.Write(SlotMagic)
                 writer.Write(version)
                 writer.Write(cartridgeId)
                 writer.Write(FirmwareId())
                 TransferState(New StateStream(writer), legacy:=False, version:=version)
+                If stream.Length + DigestSize > MaxSlotBytes Then Throw New InvalidDataException("Stato troppo grande: il file precedente è stato conservato.")
                 Using sha = SHA256.Create()
                     writer.Write(sha.ComputeHash(stream.GetBuffer(), 0, CInt(stream.Length)))
                 End Using
@@ -169,7 +172,7 @@ Partial Public Class GBACore
     End Sub
 
     Public Sub LoadState(path As String)
-        Dim bytes = ReadBounded(path, 2 * 1024 * 1024)
+        Dim bytes = ReadBounded(path, MaxSlotBytes)
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
         Dim size = bytes.Length
         If Not legacy Then
@@ -301,6 +304,11 @@ Partial Public Class GBACore
             TransferBlendRaster(state)
         ElseIf state.Reading Then
             Array.Clear(blendCounts)
+        End If
+        If version >= 5 Then
+            TransferPaletteRaster(state)
+        ElseIf state.Reading Then
+            Array.Clear(palCounts)
         End If
     End Sub
 

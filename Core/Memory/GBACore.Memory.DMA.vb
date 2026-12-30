@@ -161,10 +161,10 @@ Partial Public Class GBACore
                     DMALatch(ch) = half Or (half << 16)
                 End If
             End If
-            AdvanceHardware(writeClocks)
             If is32 Then
-                Write32(writeAddr, DMALatch(ch))
+                TimedWordStore(writeAddr, DMALatch(ch), writeClocks)
             Else
+                AdvanceHardware(writeClocks)
                 Dim value = CUShort(DMALatch(ch) >> CInt((dst And 2UI) * 8UI))
                 Write16(writeAddr, value)
                 If serialBits IsNot Nothing Then

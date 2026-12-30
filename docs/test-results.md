@@ -46,7 +46,7 @@ On Windows, with the .NET 8 SDK installed, run the same checks from the reposito
 .\scripts\Test-PublicRoms.ps1 -AllCurrent
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-AllCurrent` is shorthand for all six switches on a current source build. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and all but `-IncludeRasterEffects` for Raster Window. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-AllCurrent` enables the complete current set. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. The Palette Raster preview accepts `-AllCurrent`. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -365,6 +365,36 @@ dotnet run --project HeadlessTest -c Release -- --write-prism-rom C:\GBA\prism.g
 ```
 
 **Prism Bands** is an original MIT direct-boot test image, 124,204 bytes, SHA-256 `48bae3266d7fb215eb50848aab7784ff97672717c7526e4f7345ad5645e06c28`. The export creates a new file only and contains neither firmware nor a proprietary logo. Use the GUI's `--test-rom` option; no buttons selects alpha, A brightens, B darkens and A+B is the no-effect control. No third-party emulator or reference binary is included in this project.
+
+## Mid-line palette RAM
+
+[Windows Palette Raster preview and optional original Palette Gems ROM](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-palette-preview). Before this change the deferred renderer used one palette snapshot per scanline. When the palette changes during the visible part of a line, the updated renderer now retains the indices of the top and next visible layers until their colour lookup. The top lookup uses `46+4*x`, the second uses `48+4*x` in the current model. The backdrop is BG palette entry zero; mode 4 is indexed (index zero is transparent), while mode 3/5 bitmap colour bypasses PRAM even if bit 15 of the VRAM value is set. Ordinary alpha, forced OBJ alpha and window permissions still decide whether the second colour contributes.
+
+CPU, DMA and HLE word stores to PRAM commit as two halfwords in the charged bus interval. Direct debugger writes remain untimed. Byte writes still duplicate their lane. The sparse per-line journal records effective BGR555 changes by sample phase and palette entry, collapses repeated writes before a sample, and retains raw bit 15 for bus reads. **Scope:** these changes concern the colour seen at write completion. The PRAM bus timing model still does not arbitrate every CPU/DMA access against a data-dependent PPU fetch. This is not cycle-exact PRAM-stall certification. See the [GBA layer-compositing timing notes](https://nba-emu.github.io/hw-docs/ppu/composite.html).
+
+| Measurement | Before (`2e12b5d`) | Palette Raster preview |
+| :--- | ---: | ---: |
+| Timed bus fixtures, whole selected rows | 5/22 | **22/22** |
+| Palette Gems, live / A / B / release | 1/4 | **4/4** |
+| Differing pixels on the live frame | 8,150 | **0** |
+
+![Palette Gems before and after mid-line PRAM writes](images/vb-gba-palette-gems.png)
+
+The byte/halfword/word fixtures exercise the two sample phases, even when both layers refer to the same entry, a visible or blended backdrop, both OBJ palette modes, mirrors, a hidden blend partner, indexed/direct bitmaps, first/last dots and HBlank DMA. Separate ARM STR and DMA3 tests sweep four initial clock offsets: the lower halfword reaches exactly one additional dot over the four runs relative to the upper halfword. One dense-line test changes the colour at all 480 sampling opportunities and restores the result. The core keeps the preceding 5-bit colour math; the fractional-blend rounding difference in the Prism Bands report is **not** claimed fixed here.
+
+**Independent frame check.** The guest updates two adjacent palette entries using real IWRAM code, not a series of host-side draws. Its colour-neutral gutters separate the three illuminated panels and keep the scene test independent of single-clock CPU polling jitter. The 22 bus fixtures, not these gutters, check adjacent-dot boundaries. We ran the same ROM in official [NanoBoyAdvance 1.8.3](https://codeberg.org/nba-emu/NanoBoyAdvance/releases/tag/v1.8.3). All 38,400 raw RGB pixels matched VB-GBA in each capture with integer scaling, colour correction and LCD ghosting off. The runner checks both an independent catalogue of expected texels and fingerprints of those captures. Four checkpoints cover three distinct poses. This is an emulator comparison, not a physical console capture.
+
+**Another author's homebrew.** Lifning's [Suzanne VE report and original test ROM](https://github.com/mgba-emu/mgba/issues/1996) document palette copies near HBlank. The original ROM (SHA-256 `6a388b0cc3a6ef3bfa514da710c05523819b168668b67d8bfcd465bf3b957887`) ran headless for 360 frames per firmware mode; reloading at frame 80 matched the next 280 frames for video, PCM, PC and clock. The old core also passed that replay check. It is a determinism test, **not** a verdict on flicker or a reproduction of the author's real-hardware result. The demo is not redistributed, and its flashing footage is not shown.
+
+**Slots.** The writer selects the smallest supported format that can retain the saved frame: v3 for per-line state, v4 for extra colour-effect changes only, v5 for mid-line PRAM changes (v5 can hold both). A v5 checkpoint between the top and lower palette reads restores the expected mixed pixel, the entire frame and a byte-identical end state. Cancelled writes in a phase need no extension. Returning from a v5 slot to an old slot discards the now-inapplicable history. The previous v4 reader explicitly rejects v5; genuine v3 and v4 samples round-tripped between versions and were byte-identical in their tested scenes. Raw battery and RTC files are unaffected. Back up slots or use a separate slot when switching builds.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --raster-palette
+dotnet run --project HeadlessTest -c Release -- --raster-palette C:\GBA\my-bios.bin
+dotnet run --project HeadlessTest -c Release -- --write-palette-gems C:\GBA\palette-gems.gba
+```
+
+[Original MIT generator](../HeadlessTest/PaletteGemsRom.cs) · [Runner and geometric checks](../HeadlessTest/PaletteRasterChecks.cs). The 42,192-byte guest image has SHA-256 `408b4c66a9fa7b7e8b6a1e09e49960364b3efe839cb72177aed14d827f427b2f`, contains no proprietary logo or firmware and requires direct boot. Hold **A** for a single palette or **B** to exchange the two later colour pairs; release for the live three-colour layout. Export creates a new file only.
 
 ## Implementation references
 

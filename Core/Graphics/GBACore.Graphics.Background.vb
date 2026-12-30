@@ -212,7 +212,7 @@ Partial Public Class GBACore
 
                 If mode = 3 Then
                     Dim addr = (pY * 240 + pX) * 2
-                    Dim col = CUShort(VRAM(addr) Or (CUShort(VRAM(addr + 1)) << 8))
+                    Dim col = CUShort(VRAM(addr) Or (CUShort(VRAM(addr + 1)) << 8)) And &H7FFFUS
                     PutLayer(scn_y * 240 + scn_x, col, 4)
                 ElseIf mode = 4 Then
                     Dim palIdx = VRAM(baseOffset + pY * 240 + pX)
@@ -223,7 +223,7 @@ Partial Public Class GBACore
                     End If
                 ElseIf mode = 5 Then
                     Dim addr = baseOffset + (pY * 160 + pX) * 2
-                    Dim col = CUShort(VRAM(addr) Or (CUShort(VRAM(addr + 1)) << 8))
+                    Dim col = CUShort(VRAM(addr) Or (CUShort(VRAM(addr + 1)) << 8)) And &H7FFFUS
                     PutLayer(scn_y * 240 + scn_x, col, 4)
                 End If
             Next
