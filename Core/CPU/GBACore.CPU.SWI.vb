@@ -82,9 +82,18 @@ Partial Public Class GBACore
                 End If
                 ' Nota: flag per SIO, Sound e OtherRegs per ora ignorati.
 
-            Case &H2 ' Halt
-                AdvanceHardware(35)
+            Case &H2, &H3, &H27 ' Halt, Stop, CustomHalt(r2)
+                Dim selector As Byte
+                Select Case id
+                    Case &H3 : selector = &H80
+                    Case &H27 : selector = CByte(R(2) And &HFFUI)
+                    Case Else : selector = 0
+                End Select
+                ' Solo i cicli della chiamata: il ramo STOP arriva alla scrittura
+                ' tre clock prima di Halt. Non convertire il sonno in cicli guest.
+                AdvanceHardware(If(id = &H27, 31, If(id = &H3, 32, 35)))
                 SuspendHleSWI(BiosWait.Halt)
+                WritePowerControl(selector)
                 Return
             Case &H4, &H5 ' IntrWait / VBlankIntrWait
                 BiosIntrWait(id = &H5)

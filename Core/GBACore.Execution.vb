@@ -45,6 +45,11 @@ Partial Public Class GBACore
     Public Function StepCycle(batchHalt As Boolean, haltLimit As Integer) As Boolean
         If Not IsRunning Then Return False
         frameReady = False
+        If clockStopped Then
+            ' Nessun fetch, clock periferico, DMA o VBlank durante il sonno.
+            PollInterrupts(wasHalted:=True)
+            Return frameReady
+        End If
 
         Dim wasHalted = IsHalted
         If Not IsHalted AndAlso suspendedSwi.Kind <> BiosWait.None AndAlso R(15) = HleResumePC Then
@@ -109,17 +114,17 @@ Partial Public Class GBACore
 
                 If CheckCondition(opcode >> 28) Then ExecuteARM(opcode)
             End If
-            If loadPending Then
+            If loadPending AndAlso Not clockStopped Then
                 If dmaQueued <> 0 Then ServiceDMA()
                 InternalCycles(1)
             End If
-            If pipelineEmpty Then RefillPipeline()
+            If pipelineEmpty AndAlso Not clockStopped Then RefillPipeline()
         Else
             ' In HALT le periferiche restano attive, la CPU non effettua fetch.
             AdvanceHardware(If(batchHalt, Math.Min(HaltClocks(), Math.Max(1, haltLimit)), 1))
         End If
 
-        If dmaQueued <> 0 Then ServiceDMA()
+        If dmaQueued <> 0 AndAlso Not clockStopped Then ServiceDMA()
         PollInterrupts(wasHalted)
         Return frameReady
     End Function
@@ -161,8 +166,28 @@ Partial Public Class GBACore
         lcdIrqAt = masterClock + LcdIrqDelay
     End Sub
 
+    Private Function StopWakeMask() As Integer
+        ' Tastierino e Game Pak. L'IRQ seriale è una sorgente esterna di STOP
+        ' solo per SI in modalità general-purpose, non per un trasferimento seriale.
+        Dim mask = &H3000
+        If (ReadIO16(&H134) And &HC100US) = &H8100US Then mask = mask Or &H80
+        Return mask
+    End Function
+
+    Public ReadOnly Property StopWakePending As Boolean
+        Get
+            Return clockStopped AndAlso (PendingInterrupts() And StopWakeMask()) <> 0
+        End Get
+    End Property
+
     Private Sub PollInterrupts(wasHalted As Boolean)
         Dim pending = PendingInterrupts()
+        If clockStopped Then
+            If (pending And StopWakeMask()) = 0 Then Return
+            clockStopped = False
+            ' Ripartenza digitale come HALT. Nessun tempo di parete viene
+            ' addebitato ai timer; il transitorio analogico non è modellato.
+        End If
         If IsHalted AndAlso pending <> 0 Then
             ' La riattivazione dipende da IE/IF anche quando IME è spento.
             ' Non eseguire istruzioni nel tempo di risveglio.
@@ -195,6 +220,7 @@ Partial Public Class GBACore
     ' Un accesso può attraversare l'inizio di HBlank o una nuova linea.
     ' Spezzarlo mantiene timer, video e audio sulla stessa linea temporale.
     Private Sub AdvanceHardware(clocks As Integer)
+        If clockStopped Then Return
         While clocks > 0
             Dim boundary As Integer
             If CycleCount < ReferenceLatch Then

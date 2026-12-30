@@ -138,7 +138,8 @@ Partial Public Class GBACore
     End Sub
 
     Private Shared ReadOnly SlotMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGASLOT")
-    Private Const SlotVersion As Integer = 5
+    Private Const SlotVersion As Integer = 6
+    Private Const PaletteSlotVersion As Integer = 5
     Private Const BlendSlotVersion As Integer = 4
     Private Const MaxSlotBytes As Integer = 4 * 1024 * 1024
     Private Const WindowSlotVersion As Integer = 3
@@ -156,7 +157,8 @@ Partial Public Class GBACore
         Using stream As New MemoryStream(1024 * 1024)
             Using writer As New BinaryWriter(stream)
                 ' Non promuovere inutilmente i vecchi giochi al nuovo formato.
-                Dim version = If(RequiresPaletteSlot(), SlotVersion, If(RequiresBlendSlot(), BlendSlotVersion, WindowSlotVersion))
+                Dim version = If(clockStopped, SlotVersion, If(RequiresPaletteSlot(), PaletteSlotVersion,
+                                 If(RequiresBlendSlot(), BlendSlotVersion, WindowSlotVersion)))
                 writer.Write(SlotMagic)
                 writer.Write(version)
                 writer.Write(cartridgeId)
@@ -222,7 +224,7 @@ Partial Public Class GBACore
         ' Un rewind dello slot non deve riscrivere automaticamente il salvataggio della cartuccia.
         BatteryModified = False
         APU.WaveProvider.ClearBuffer()
-        Array.Clear(FramePixels)
+        If Not clockStopped Then Array.Clear(FramePixels)
         Array.Clear(WinMaskCache)
         Array.Clear(ObjWinPixelsCache)
     End Sub
@@ -264,6 +266,7 @@ Partial Public Class GBACore
                 Throw New InvalidDataException("Registri dello stato non validi.")
             End If
             CartBackupType = CType(backup, BackupMediaType)
+            clockStopped = False ' I formati precedenti non memorizzavano STOP.
             dmaActive = 0
             suspendedSwi = Nothing
             captureRunning = False
@@ -314,6 +317,13 @@ Partial Public Class GBACore
             TransferPaletteRaster(state)
         ElseIf state.Reading Then
             Array.Clear(palCounts)
+        End If
+        If version >= 6 Then
+            state.Tag(&H31505453UI) ' STP1: lo slot è stato preso con il clock fermo.
+            If Not IsHalted Then Throw New InvalidDataException("Stato STOP incoerente.")
+            ' Non c'è un nuovo VBlank da cui ricostruire il display durante STOP.
+            state.Block(FramePixels)
+            If state.Reading Then clockStopped = True
         End If
     End Sub
 

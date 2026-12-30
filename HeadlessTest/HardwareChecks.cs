@@ -124,6 +124,8 @@ internal static class HardwareChecks
         {
             for (int step = 0; ; step++)
             {
+                if (core.IsStopped && !core.StopWakePending)
+                    throw new InvalidOperationException("No VBlank in STOP: deliver a qualifying external input before advancing frames.");
                 if (!core.IsRunning || core.DebuggerPaused || step > 300000 ||
                     core.PC is >= 0x4000 and < 0x02000000 or >= 0x0E010000)
                     throw new InvalidDataException($"CPU stopped at {core.PC:X8}");

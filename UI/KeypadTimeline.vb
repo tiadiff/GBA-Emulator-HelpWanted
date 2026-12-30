@@ -71,6 +71,11 @@ Public NotInheritable Class KeypadTimeline
     Public Function BeginFrame(core As GBACore) As Long
         Dim pending = ApplyDue(core)
         If pending <> Long.MaxValue Then Return pending
+        CollectFrame(core)
+        Return ApplyDue(core)
+    End Function
+
+    Private Sub CollectFrame(core As GBACore)
         Dim start = core.TotalCycles, span = core.CyclesUntilFrame
         SyncLock gate
             Dim now = clock.GetTimestamp()
@@ -91,7 +96,31 @@ Public NotInheritable Class KeypadTimeline
             End While
             origin = now
         End SyncLock
-        Return ApplyDue(core)
+    End Sub
+
+    ' Nessun prossimo VBlank in STOP. I timestamp già raccolti sono reali:
+    ' consegna le transizioni in ordine e fermati alla prima che può svegliare
+    ' il guest, mantenendo le distanze fra gli eventi rimasti in coda.
+    Public Function PumpStopped(core As GBACore) As Boolean
+        If Not core.IsStopped Then Return False
+        If core.StopWakePending OrElse ConsumeUntilWake(core) Then Return True
+        CollectFrame(core)
+        Return ConsumeUntilWake(core)
+    End Function
+
+    Private Function ConsumeUntilWake(core As GBACore) As Boolean
+        While cursor < count
+            Dim eventClock = ready(cursor).Time
+            core.KeyState = ready(cursor).Pins
+            cursor += 1
+            If core.StopWakePending Then
+                For i = cursor To count - 1
+                    ready(i).Time = core.TotalCycles + Math.Max(0L, ready(i).Time - eventClock)
+                Next
+                Return True
+            End If
+        End While
+        Return False
     End Function
 
     Public Function ApplyDue(core As GBACore) As Long

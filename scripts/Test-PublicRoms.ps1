@@ -2,7 +2,7 @@
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
-      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$AllCurrent)
+      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -13,6 +13,7 @@ if ($AllCurrent) {
     $IncludeRasterEffects = $true
     $IncludeRasterPalette = $true
     $IncludeKeypad = $true
+    $IncludeStop = $true
 }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -98,6 +99,14 @@ try {
             'Palette slots: uniform v3 PASS, effects v4 PASS, palette v5 PASS, replay identical, old histories cleared',
             'All 480 sample phases, restored: PASS',
             'Palette Gems frames: 4/4 (HLE; three distinct poses)'
+        )
+    }
+
+    if ($IncludeStop) {
+        Invoke-Check -Arguments @('--stop') -RequiredLines @(
+            'Sleep Beacon: 4/4 guest paths (HLE)',
+            'STOP device checks PASS (HLE; clocks, LCD, PCM, DMA, IE/IF, input, v6 slot, v3 fallback)',
+            'STOP display and IRQ handler PASS (HLE)'
         )
     }
 
@@ -195,6 +204,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeKeypad) {
             'Input: **35/35** keypad checks. The original Telling LYs? ROM displays **Pass** for spread input and **Incorrect behavior** for the deliberately fixed-line control.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeStop) {
+            'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

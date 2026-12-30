@@ -172,6 +172,7 @@ Partial Public Class GBACore
 
         IsRunning = False
         IsHalted = False
+        clockStopped = False
         BatteryModified = False
         batteryTemplate = Nothing
         suspendedSwi = Nothing

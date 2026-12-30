@@ -140,7 +140,7 @@ Partial Public Class GBACore
                     ' POSTFLG è impostabile una sola volta; HALTCNT è riservato al BIOS.
                     If ExePC < &H4000 Then
                         IO(&H300) = IO(&H300) Or (b0 And 1)
-                        IsHalted = True
+                        WritePowerControl(b1)
                     End If
                     Return
                 End If
@@ -239,7 +239,7 @@ Partial Public Class GBACore
                     If off = &H300 Then
                         IO(off) = IO(off) Or (value And 1)
                     Else
-                        IsHalted = True
+                        WritePowerControl(value)
                     End If
                     Return
                 End If

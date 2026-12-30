@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--stop" or "--write-sleep-rom", ..]) return StopChecks.Run(args);
 if (args is ["--keypad"]) return KeypadChecks.RunCore();
 if (args is ["--keypad-rom", ..]) return KeypadChecks.Run(args);
 if (args is ["--raster-palette" or "--write-palette-gems", ..]) return PaletteRasterChecks.Run(args);
@@ -38,6 +39,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       " + RasterWindowChecks.Usage);
     Console.Error.WriteLine("       " + RasterEffectChecks.Usage);
     Console.Error.WriteLine("       " + PaletteRasterChecks.Usage);
+    Console.Error.WriteLine("       "+StopChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --keypad");
     Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");
@@ -160,6 +162,8 @@ static void Advance(GBACore core, int frames, int buttons = 0)
     {
         for (int step = 0; !core.StepCycle(batchHalt: true); step++)
         {
+            if (core.IsStopped && !core.StopWakePending)
+                throw new InvalidOperationException("STOP waits for external input; there is no next frame yet.");
             if (!core.IsRunning || step > 300000)
                 throw new InvalidOperationException($"CPU stalled: PC={core.PC:X8}");
         }

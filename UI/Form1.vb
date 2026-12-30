@@ -394,10 +394,11 @@ Public Class Form1
         Const GBA_FRAME_CYCLES As Integer = 280896
         Const MAX_FAILSAFE As Integer = GBA_FRAME_CYCLES + 50000 ' ~1.17 frame di margine
 
+        Dim showingStop As Boolean = False
         While EmulationRunning AndAlso Emulator.IsRunning
             Try
                 PollGamepad()
-                Dim nextInput = inputTimeline.BeginFrame(Emulator)
+                Dim nextInput = If(Emulator.IsStopped, Long.MaxValue, inputTimeline.BeginFrame(Emulator))
                 Dim isFF As Boolean = Threading.Volatile.Read(_fastForwardPressed) = 1 AndAlso IsAppActive
                 Emulator.FastForwarding = isFF
 
@@ -405,7 +406,36 @@ Public Class Form1
                 Dim frameReady As Boolean = False
 
                 cpuTime.Restart()
-                While Not frameReady
+                While Not frameReady AndAlso EmulationRunning
+                    If Emulator.IsStopped Then
+                        cpuTime.Stop()
+                        If Not showingStop Then
+                            showingStop = True
+                            Me.BeginInvoke(Sub()
+                                               StatusLabelFPS.Text = "FPS: 0 (STOP)"
+                                               StatusLabelCPU.Text = "CPU: STOP"
+                                               StatusLabelGPU.Text = "LCD: ultimo frame"
+                                           End Sub)
+                        End If
+                        PollGamepad()
+                        If Threading.Interlocked.Exchange(batteryFlushRequested, 0) <> 0 Then Autosave()
+                        If Not inputTimeline.PumpStopped(Emulator) Then
+                            Threading.Thread.Sleep(4)
+                            Continue While
+                        End If
+                        ' Prima si osserva la richiesta di wake, poi i rilasci già
+                        ' in coda. Il primo vero VBlank dopo il risveglio resta visibile.
+                        frameReady = Emulator.StepCycle(batchHalt:=True)
+                        nextInput = inputTimeline.ApplyDue(Emulator)
+                        showingStop = False
+                        fpsTimer.Restart()
+                        frames = 0
+                        totalCpuMs = 0
+                        totalGpuMs = 0
+                        sw.Restart()
+                        cpuTime.Restart()
+                        Continue While
+                    End If
                     If nextInput <= Emulator.TotalCycles Then nextInput = inputTimeline.ApplyDue(Emulator)
                     Dim limit = If(nextInput = Long.MaxValue, Integer.MaxValue, CInt(nextInput - Emulator.TotalCycles))
                     frameReady = Emulator.StepCycle(batchHalt:=True, haltLimit:=limit)
@@ -418,6 +448,7 @@ Public Class Form1
                     End If
                 End While
                 cpuTime.Stop()
+                If Not EmulationRunning Then Exit While
                 totalCpuMs += cpuTime.ElapsedMilliseconds
 
                 If frameReady Then

@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## STOP: sleep without advancing the machine
+
+The [Sleep Beacon Windows preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-sleep-preview) distinguishes HALT from STOP. In STOP the guest clock, timers, LCD, audio production and DMA do not advance just because Windows is still polling its controls. The optional [Sleep Beacon diagnostic](docs/test-results.md#stop-and-keypad-wake) enters through ARM or Thumb and waits for **L + R**. The Windows UI remains responsive and shows the last completed frame. The stable download has not changed.
+
 ## Keypad interrupts and input timing
 
 On `main`, a button press can raise the GBA keypad interrupt and wake a waiting game; it is no longer restricted to a single point in the LCD frame. The [Telling LYs? test and input protocol](docs/test-results.md#keypad-interrupts-and-sub-frame-input) check both a real *Pass* screen and the expected *Incorrect behavior* screen when all inputs are deliberately sent on one scanline. These changes are newer than the Palette Raster download.
@@ -132,7 +136,7 @@ Then drop a `.gba` file on the window, or use *File > Load ROM...*. No games and
 
 ### Saving and upgrading
 
-Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The Raster Window preview writes **v3**. The palette preview writes v3 when a single palette and one set of colour registers per saved line suffice, v4 for mid-line mixer changes only, and **v5** when a row needs its palette-write history. The new reader accepts v1–v5 and previously supported legacy slots. The Raster Window preview cannot open v4/v5, and builds predating palette history cannot open v5. Back up old slots or use an unused slot when switching versions. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
+Use a writable folder for the game. In-game saves use a `.sav` file; emulator slots use `.st1` through `.st9`. Keep a backup when changing versions. The Raster Window preview writes **v3**. The palette preview writes v3 when a single palette and one set of colour registers per saved line suffice, v4 for mid-line mixer changes only, and **v5** when a row needs its palette-write history. Sleep Beacon writes **v6 only when saved during STOP**; ordinary HALT/running games still use the least demanding v3/v4/v5 representation. The new reader accepts v1–v6 and previously supported legacy slots. The Raster Window preview cannot open v4/v5, and builds predating palette history cannot open v5. Back up old slots or use an unused slot when switching versions. Raw battery saves and RTC sidecars are unchanged. Some older formats lack sound phase or cartridge identity, and v1/v2 lack sub-scanline window history. New slots check the cartridge contents, BIOS mode and file integrity before replacing the live state.
 
 Loading a slot preserves the paused/running state. It does not overwrite the on-disk battery save just because you went back in time. The next in-game save can still change it. If an autosave fails, the emulator keeps the pending data for another attempt. The diagnostic modes do not use your normal saves.
 

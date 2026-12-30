@@ -171,6 +171,18 @@ Partial Public Class GBACore
         Public ReturnThumb As Boolean
     End Structure
     Public IsHalted As Boolean = False
+    ' STOP sospende la CPU come HALT, ma spegne anche il clock di sistema.
+    Private clockStopped As Boolean
+    Public ReadOnly Property IsStopped As Boolean
+        Get
+            Return clockStopped
+        End Get
+    End Property
+
+    Private Sub WritePowerControl(selector As Byte)
+        IsHalted = True
+        clockStopped = (selector And &H80) <> 0
+    End Sub
     Private InternalVCount As Integer = 0
     Private CycleCount As Integer = 0
     Public OpenBus As UInteger = 0

@@ -28,6 +28,7 @@ Partial Public Class GBACore
     End Function
 
     Public Sub RenderFrame()
+        If clockStopped Then Return ' Lo schermo host mantiene l'ultimo frame già presentato.
         Array.Clear(objPaletteOffset)
         Array.Clear(objAttributes)
         Array.Clear(ObjWinPixelsCache)
