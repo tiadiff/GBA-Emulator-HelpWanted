@@ -52,6 +52,10 @@ The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-Hel
 
 Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
 
+### Send text over a local UART cable
+
+The [UART Postcard preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-uart-postcard-preview) adds a third cable type. Choose **File → Cavo UART locale…**, load [UART Postcard](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/download/vb-gba-uart-postcard-preview/VB-GBA-UART-Postcard.gba) on P1 and Rodrigo Alfonso's original [LinkUART_demo v8.0.5](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkUART_demo.gba) on P2. Press **P** (P2 Start) to listen, then **Z** or **X** on P1 to send a line. The other cartridge displays the message and Postcard checks the exact reply. Nothing is sent to a PC serial port. [Tests, framing and checkpoint compatibility](docs/test-results.md#local-uart-and-postcard).
+
 ### Normal serial: exchange 8 or 32 bits
 
 Use the [Normal Serial preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-normal-serial-preview) and choose **File → Cavo seriale normale (8/32 bit)…**. This is a different two-endpoint cable from **Multiplayer locale (2 GBA)**: each guest selects its word size, and either one can supply the clock. The normal cable shifts both directions at once, most significant bit first.

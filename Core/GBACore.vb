@@ -183,7 +183,9 @@ Partial Public Class GBACore
         IsHalted = True
         clockStopped = (selector And &H80) <> 0
         If clockStopped AndAlso multiWire IsNot Nothing Then
-            If multiWire.IsNormalCable Then
+            If uart IsNot Nothing Then
+                multiWire.SleepUart(Me)
+            ElseIf multiWire.IsNormalCable Then
                 multiWire.AbortNormal(Me)
             Else
                 multiWire.CancelTransfer()

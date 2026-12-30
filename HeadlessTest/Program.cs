@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--uart" or "--write-uart-postcard", ..]) return MultiplayerChecks.RunUart(args);
 if (args is ["--normal-serial", ..]) return MultiplayerChecks.RunNormal(args);
 if (args is ["--link-gamepads" or "--gamepad-status", ..]) return MultiplayerChecks.RunGamepads(args);
 if (args is ["--link-audio" or "--write-link-duet" or "--write-link-duet-wav", ..]) return LinkAudioChecks.Run(args);
@@ -52,6 +53,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       " + LinkAudioChecks.Usage);
     Console.Error.WriteLine("       " + MultiplayerChecks.PadUsage);
     Console.Error.WriteLine("       " + MultiplayerChecks.NormalUsage);
+    Console.Error.WriteLine("       " + MultiplayerChecks.UartUsage);
     Console.Error.WriteLine("       HeadlessTest --keypad");
     Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");

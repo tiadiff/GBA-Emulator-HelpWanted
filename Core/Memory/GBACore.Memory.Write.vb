@@ -128,6 +128,10 @@ Partial Public Class GBACore
                 If off >= IO.Length Then Return
                 If off = &H130 Then Return ' KEYINPUT è di sola lettura.
                 If off >= &H120 AndAlso off <= &H126 AndAlso InMultiplayer() Then Return ' SIOMULTI0–3: ricezione.
+                If off = &H12A AndAlso uart IsNot Nothing AndAlso InUartMode() Then
+                    WriteUartData(CByte(value And &HFFUS))
+                    Return
+                End If
                 If off = &H12A AndAlso HasNormalLead() AndAlso InNormalMode() AndAlso NormalWidth() = 8 Then
                     StoreSio(&H12A, CUShort(value And &HFFUS))
                     Return
@@ -226,6 +230,10 @@ Partial Public Class GBACore
                 If off >= IO.Length Then Return
                 If off = &H130 OrElse off = &H131 Then Return
                 If off >= &H120 AndAlso off <= &H127 AndAlso InMultiplayer() Then Return
+                If (off And Not 1) = &H12A AndAlso uart IsNot Nothing AndAlso InUartMode() Then
+                    If off = &H12A Then WriteUartData(value)
+                    Return
+                End If
                 If off = &H12B AndAlso HasNormalLead() AndAlso InNormalMode() AndAlso NormalWidth() = 8 Then Return
                 If off = &H128 OrElse off = &H129 Then
                     Dim latch = ReadIO16(&H128)

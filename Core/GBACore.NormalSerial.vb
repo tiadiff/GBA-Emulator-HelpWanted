@@ -71,13 +71,17 @@ Partial Public Class GBACore
         ' Collegamento normale incrociato SI/SO, distinto dal cavo multiplayer.
         ' Il posto P1/P2 non determina chi fornisce SC: lo decide il guest.
         Public ReadOnly Property IsNormalCable As Boolean
+            Get
+                Return Kind = LocalCableKind.NormalSerial
+            End Get
+        End Property
         Private normalDriver As GBACore
         Private normalNext As Long = Long.MaxValue
         Private halfPeriod As Integer
         Private clockLow As Boolean
 
         Public Shared Function ConnectNormal(first As GBACore, second As GBACore) As MultiplayerCable
-            Return Attach(first, second, normal:=True)
+            Return Attach(first, second, LocalCableKind.NormalSerial)
         End Function
 
         Friend Function NormalInput(endpoint As GBACore) As Boolean

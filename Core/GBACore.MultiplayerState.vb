@@ -7,9 +7,10 @@ Partial Public Class GBACore
     Partial Public NotInheritable Class MultiplayerCable
         Private Const PairVersion As Integer = 1 ' Identico formato per il cavo multiplayer.
         Private Const NormalPairVersion As Integer = 2 ' Due shift register e fase del clock.
+        Private Const UartPairVersion As Integer = 3
         Private Const FrameBytes As Integer = 240 * 160 * 4
         ' Due slot ordinari, i due ultimi frame e un piccolo header a lunghezza fissa.
-        Private Const MaxPairBytes As Integer = 2 * (MaxSlotBytes + FrameBytes) + 128
+        Private Const MaxPairBytes As Integer = 2 * (MaxSlotBytes + FrameBytes) + 256
         Private Const NoDeadline As Long = -1
         Private Enum Participants As Byte
             Idle = 0
@@ -36,7 +37,7 @@ Partial Public Class GBACore
             }
         End Function
 
-        Private Shared Sub CheckSchedule(s As WireState, a As GBACore, b As GBACore, normal As Boolean)
+        Private Shared Sub CheckSchedule(s As WireState, a As GBACore, b As GBACore, nonMultiplayer As Boolean)
             Dim parentBusy = a.InMultiplayer() AndAlso (a.IO(&H128) And &H80) <> 0
             Dim childBusy = b.InMultiplayer() AndAlso (b.IO(&H128) And &H80) <> 0
             Dim ok = s.Count >= 0 AndAlso s.Count < Long.MaxValue \ 4
@@ -52,7 +53,7 @@ Partial Public Class GBACore
             Select Case s.Phase
                 Case Participants.Idle
                     ' Un figlio armato può essere busy senza che esista alcuna scadenza.
-                    ok = ok AndAlso (normal OrElse Not parentBusy) AndAlso s.WaitA = NoDeadline AndAlso s.WaitB = NoDeadline AndAlso
+                    ok = ok AndAlso (nonMultiplayer OrElse Not parentBusy) AndAlso s.WaitA = NoDeadline AndAlso s.WaitB = NoDeadline AndAlso
                          s.WordA = 0 AndAlso s.WordB = 0
                 Case Participants.ParentOnly
                     ok = ok AndAlso parentBusy AndAlso Not a.IsStopped AndAlso s.WaitA > 0 AndAlso
@@ -63,7 +64,7 @@ Partial Public Class GBACore
                 Case Else
                     ok = False
             End Select
-            If normal AndAlso s.Phase <> Participants.Idle Then ok = False
+            If nonMultiplayer AndAlso s.Phase <> Participants.Idle Then ok = False
             If Not ok Then Throw New InvalidDataException("Stato del cavo incompatibile con i due GBA.")
         End Sub
 
@@ -189,7 +190,12 @@ Partial Public Class GBACore
                 Throw New ArgumentException("Usare un file di coppia con estensione .gbalink.", NameOf(path))
             End If
             Dim wire = Snapshot()
-            CheckSchedule(wire, parentCore, childCore, IsNormalCable)
+            CheckSchedule(wire, parentCore, childCore, Kind <> LocalCableKind.Multiplayer)
+            If Kind = LocalCableKind.Uart Then
+                Dim lead = Math.Max(wire.LeadA, wire.LeadB)
+                CheckUartPort(parentCore, parentCore.uart, target * UartScale, lead)
+                CheckUartPort(childCore, childCore.uart, target * UartScale, lead)
+            End If
             Dim serial As NormalState
             If IsNormalCable Then
                 serial = SnapshotNormal()
@@ -197,9 +203,13 @@ Partial Public Class GBACore
             End If
             Using stream As New MemoryStream(), writer As New BinaryWriter(stream)
                 writer.Write(PairMagic)
-                writer.Write(If(IsNormalCable, NormalPairVersion, PairVersion))
+                writer.Write(CInt(Kind))
                 WriteWire(writer, wire)
                 If IsNormalCable Then WriteNormalState(writer, serial)
+                If Kind = LocalCableKind.Uart Then
+                    WriteUartPort(writer, parentCore.uart, target * UartScale)
+                    WriteUartPort(writer, childCore.uart, target * UartScale)
+                End If
                 WriteEndpoint(writer, parentCore)
                 WriteEndpoint(writer, childCore)
                 Dim length = CInt(stream.Length)
@@ -222,15 +232,25 @@ Partial Public Class GBACore
             Using stream As New MemoryStream(data, 0, size, writable:=False), reader As New BinaryReader(stream)
                 stream.Position = PairMagic.Length
                 Dim version = reader.ReadInt32()
-                If version <> PairVersion AndAlso version <> NormalPairVersion Then Throw New InvalidDataException("Versione del salvataggio di coppia non supportata.")
-                If (version = NormalPairVersion) <> IsNormalCable Then Throw New InvalidDataException("Riaprire la coppia con lo stesso tipo di cavo.")
+                If version < PairVersion OrElse version > UartPairVersion Then Throw New InvalidDataException("Versione del salvataggio di coppia non supportata.")
+                If version <> CInt(Kind) Then Throw New InvalidDataException("Riaprire la coppia con lo stesso tipo di cavo.")
                 Dim wire = ReadWire(reader)
                 Dim serial As NormalState
                 If IsNormalCable Then serial = ReadNormalState(reader)
+                Dim uA As UartPort = Nothing, uB As UartPort = Nothing
+                If Kind = LocalCableKind.Uart Then
+                    uA = ReadUartPort(reader)
+                    uB = ReadUartPort(reader)
+                End If
                 Dim a = ReadEndpoint(reader, parentCore)
                 Dim b = ReadEndpoint(reader, childCore)
                 If stream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo il secondo GBA.")
-                CheckSchedule(wire, a.Staged, b.Staged, IsNormalCable)
+                CheckSchedule(wire, a.Staged, b.Staged, Kind <> LocalCableKind.Multiplayer)
+                If Kind = LocalCableKind.Uart Then
+                    Dim lead = Math.Max(wire.LeadA, wire.LeadB)
+                    CheckUartPort(a.Staged, uA, 0, lead)
+                    CheckUartPort(b.Staged, uB, 0, lead)
+                End If
                 If IsNormalCable Then CheckNormal(serial, wire, a.Staged, b.Staged)
 
                 ' Nessun endpoint vivo è stato toccato prima della verifica completa.
@@ -253,6 +273,10 @@ Partial Public Class GBACore
                 secondWord = wire.WordB
                 exchanges = wire.Count
                 If IsNormalCable Then RestoreNormal(serial)
+                If Kind = LocalCableKind.Uart Then
+                    parentCore.uart = uA
+                    childCore.uart = uB
+                End If
                 ' I campioni già presentati al PC non fanno parte del checkpoint.
                 If monitor IsNot Nothing Then monitor.StopOutput()
             End Using

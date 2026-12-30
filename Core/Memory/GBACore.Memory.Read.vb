@@ -35,7 +35,7 @@ Partial Public Class GBACore
         Return offset - &H8000
     End Function
 
-    Private Function InternalRead32(address As UInteger) As UInteger
+    Private Function InternalRead32(address As UInteger, Optional consume As Boolean = False) As UInteger
         Dim align = CInt(address And 3)
         Dim baseAddr = address And Not 3UI
         Dim val As UInteger
@@ -49,7 +49,7 @@ Partial Public Class GBACore
                 End If
             Case &H2 : Dim a = CInt(baseAddr And &H3FFFF) : val = CUInt(WRAM(a)) Or (CUInt(WRAM(a + 1)) << 8) Or (CUInt(WRAM(a + 2)) << 16) Or (CUInt(WRAM(a + 3)) << 24)
             Case &H3 : Dim a = CInt(baseAddr And &H7FFF) : val = CUInt(IRAM(a)) Or (CUInt(IRAM(a + 1)) << 8) Or (CUInt(IRAM(a + 2)) << 16) Or (CUInt(IRAM(a + 3)) << 24)
-            Case &H4 : val = CUInt(InternalRead16(baseAddr)) Or (CUInt(InternalRead16(baseAddr + 2)) << 16)
+            Case &H4 : val = CUInt(InternalRead16(baseAddr, consume)) Or (CUInt(InternalRead16(baseAddr + 2, consume)) << 16)
             Case &H5 : Dim a = CInt(baseAddr And &H3FF) : val = CUInt(PaletteRAM(a)) Or (CUInt(PaletteRAM(a + 1)) << 8) Or (CUInt(PaletteRAM(a + 2)) << 16) Or (CUInt(PaletteRAM(a + 3)) << 24)
             Case &H6
                 Dim a = VideoAddress(baseAddr)
@@ -81,12 +81,12 @@ Partial Public Class GBACore
     End Function
 
     Public Function Read32(address As UInteger) As UInteger
-        Dim val = InternalRead32(address)
+        Dim val = InternalRead32(address, consume:=True)
         OpenBus = val
         Return val
     End Function
 
-    Private Function InternalRead16(address As UInteger) As UShort
+    Private Function InternalRead16(address As UInteger, Optional consume As Boolean = False) As UShort
         ' Flash e SRAM presentano un solo byte su tutte le corsie del bus.
         If (address >> 25) = 7 Then Return CUShort(InternalRead8(address) * &H101UI)
         address = address And Not 1UI
@@ -173,10 +173,13 @@ Partial Public Class GBACore
                     ' --- SERIAL/KEYPAD/JOYPAD ---
                     Case &H120, &H122 : Return rawVal
                     Case &H124, &H126, &H12A
+                        If off = &H12A AndAlso uart IsNot Nothing AndAlso InUartMode() Then Return ReadUartData(consume)
                         If InMultiplayer() Then Return rawVal
                         If off = &H12A AndAlso HasNormalLead() AndAlso InNormalMode() AndAlso NormalWidth() = 8 Then Return rawVal And &HFFUS
                         Return OpenHalfword(address)
-                    Case &H128 : Return ReadMultiControl()
+                    Case &H128
+                        If uart IsNot Nothing AndAlso InUartMode() Then Return ReadUartControl(consume)
+                        Return ReadMultiControl()
                     Case &H130 : Return KeyState And &H3FFUS ' KEYINPUT
                     Case &H132 : Return rawVal And &HC3FFUS ' KEYCNT
                     Case &H134 : Return ReadLinkControl()
@@ -219,12 +222,12 @@ Partial Public Class GBACore
     End Function
 
     Public Function Read16(address As UInteger) As UShort
-        Dim val = InternalRead16(address)
+        Dim val = InternalRead16(address, consume:=True)
         OpenBus = CUInt(val) Or (CUInt(val) << 16)
         Return val
     End Function
 
-    Private Function InternalRead8(address As UInteger) As Byte
+    Private Function InternalRead8(address As UInteger, Optional consume As Boolean = False) As Byte
         Select Case address >> 24
             Case &H0
                 If address < BIOS.Length Then
@@ -234,7 +237,7 @@ Partial Public Class GBACore
             Case &H2 : Return WRAM(CInt(address And &H3FFFF))
             Case &H3 : Return IRAM(CInt(address And &H7FFF))
             Case &H4
-                Return CByte(InternalRead16(address) >> CInt((address And 1UI) * 8UI))
+                Return CByte(InternalRead16(address, consume AndAlso (address And 1UI) = 0) >> CInt((address And 1UI) * 8UI))
             Case &H5 : Return PaletteRAM(CInt(address And &H3FF))
             Case &H6
                 Dim a = VideoAddress(address)
@@ -265,7 +268,7 @@ Partial Public Class GBACore
     End Function
 
     Public Function Read8(address As UInteger) As Byte
-        Dim val = InternalRead8(address)
+        Dim val = InternalRead8(address, consume:=True)
         OpenBus = CUInt(val) Or (CUInt(val) << 8) Or (CUInt(val) << 16) Or (CUInt(val) << 24)
         Return val
     End Function

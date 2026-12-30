@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -21,6 +21,7 @@ if ($AllCurrent) {
     $IncludeLinkAudio = $true
     $IncludeGamepads = $true
     $IncludeNormalSerial = $true
+    $IncludeUart = $true
 }
 if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -156,6 +157,17 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
+    if ($IncludeUart) {
+        Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkUART_demo.gba' `
+            'LinkUART_demo.gba' '8ea65b450c8a1b0598395ea634413eab56856984cf8743f61a7563ceba7ed50a'
+        Invoke-Check -Arguments @('--uart', (Join-Path $scratch 'LinkUART_demo.gba')) -RequiredLines @(
+            'UART framing: 24/24 full-duplex formats, LSB-first pins, RX and TX deadlines',
+            'UART flow: four-byte FIFOs plus shifter, CTS backpressure, threshold IRQs and overrun PASS',
+            'UART receive: parity, framing, rate mismatch, error readback, cancellation and STOP PASS',
+            'UART checkpoints: 4/4 phases byte-identical; v1/v2 cable mismatch rejected without mutation',
+            'UART Postcard: 2/2 seat orders, both guest lines and exact replies'
+        )
+    }
     if ($IncludeNormalSerial) {
         Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkSPI_demo.gba' `
             'LinkSPI_demo.gba' '928697269d5783b3f6572f12ef57888adb66a94c02dc08bfcb3246b49c4a881f'
@@ -278,6 +290,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeUart) {
+            'UART: **24/24** duplex formats, crossed CTS, FIFO/IRQ/error checks, **4/4** checkpoint phases and two Postcard/LinkUART guest seat orders.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeNormalSerial) {

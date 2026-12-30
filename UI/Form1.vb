@@ -43,11 +43,14 @@ Public Class Form1
     Public Sub New()
         InitializeComponent()
         Dim pairItem As New ToolStripMenuItem("Multiplayer locale (2 GBA)…")
-        AddHandler pairItem.Click, Sub() ChooseLocalLink(normal:=False)
+        AddHandler pairItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Multiplayer)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), pairItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
-        AddHandler serialItem.Click, Sub() ChooseLocalLink(normal:=True)
+        AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
+        Dim uartItem As New ToolStripMenuItem("Cavo UART locale…")
+        AddHandler uartItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Uart)
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), uartItem)
 
         Using iconStream = GetType(Form1).Assembly.GetManifestResourceStream("app.ico")
             Icon = New Icon(iconStream)
@@ -119,14 +122,19 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
-        Dim normal = args(1) = "--local-serial"
-        If normal OrElse args(1) = "--local-multiplayer" Then
+        Dim linkKind As GBACore.LocalCableKind? = Nothing
+        Select Case args(1)
+            Case "--local-multiplayer" : linkKind = GBACore.LocalCableKind.Multiplayer
+            Case "--local-serial" : linkKind = GBACore.LocalCableKind.NormalSerial
+            Case "--local-uart" : linkKind = GBACore.LocalCableKind.Uart
+        End Select
+        If linkKind.HasValue Then
             If args.Length < 4 OrElse args.Length > 5 Then
                 StatusLabelStatus.Text = "Uso: " & args(1) & " <ROM P1> <ROM P2> [BIOS]"
                 Return
             End If
             Try
-                ShowLocalLink(args(2), args(3), If(args.Length = 5, args(4), Nothing), normal)
+                ShowLocalLink(args(2), args(3), If(args.Length = 5, args(4), Nothing), linkKind.Value)
                 BeginInvoke(Sub() Close())
             Catch ex As Exception
                 StatusLabelStatus.Text = "Multiplayer: " & ex.Message
@@ -155,7 +163,7 @@ Public Class Form1
         ResumeEmulation()
     End Sub
 
-    Private Sub ChooseLocalLink(normal As Boolean)
+    Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind)
         Dim resumeSolo = EmulationRunning
         Try
             PauseForFileAccess()
@@ -165,7 +173,7 @@ Public Class Form1
                 Dim first = picker.FileName
                 picker.Title = "P2 · Scegli la seconda cartuccia (Invio per usare la stessa)"
                 If picker.ShowDialog(Me) <> DialogResult.OK Then Return
-                ShowLocalLink(first, picker.FileName, Nothing, normal)
+                ShowLocalLink(first, picker.FileName, Nothing, kind)
             End Using
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "Multiplayer locale", MessageBoxButtons.OK, MessageBoxIcon.Error)
@@ -177,8 +185,8 @@ Public Class Form1
         End Try
     End Sub
 
-    Private Sub ShowLocalLink(first As String, second As String, bios As String, normal As Boolean)
-        Using pair As New LocalLinkForm(first, second, bios, normal)
+    Private Sub ShowLocalLink(first As String, second As String, bios As String, kind As GBACore.LocalCableKind)
+        Using pair As New LocalLinkForm(first, second, bios, kind)
             pair.Icon = Me.Icon
             pair.ShowDialog(Me)
         End Using

@@ -23,7 +23,7 @@ Partial Public Class GBACore
 
     Private Sub SerialModeChanged(wasMulti As Boolean)
         If wasMulti = InMultiplayer() Then Return
-        If wasMulti AndAlso multiWire IsNot Nothing AndAlso Not HasNormalLead() Then multiWire.CancelTransfer()
+        If wasMulti AndAlso multiWire IsNot Nothing AndAlso multiWire.Kind = LocalCableKind.Multiplayer Then multiWire.CancelTransfer()
         multiDue = Long.MaxValue
         ' Fuori da MULTI il nuovo SIOCNT appartiene a un altro modo.
         If InMultiplayer() Then
@@ -46,6 +46,13 @@ Partial Public Class GBACore
 
     Private Sub WriteSioControl(value As UShort, Optional strobeStart As Boolean = True)
         Dim old = ReadIO16(&H128), wasMulti = InMultiplayer()
+        If uart IsNot Nothing Then
+            If UartSelected(ReadIO16(&H134), value) Then
+                WriteUartControl(value)
+                Return
+            End If
+            If InUartMode() Then multiWire.ResetUart(Me)
+        End If
         If HasNormalLead() Then
             If NormalSelected(ReadIO16(&H134), value) Then
                 WriteNormalControl(value, strobeStart)
@@ -93,8 +100,14 @@ Partial Public Class GBACore
         Private Shared ReadOnly AloneClocks As Integer() = {31976, 8378, 5750, 3140}
         Private Shared ReadOnly PairClocks As Integer() = {63427, 16241, 10998, 5755}
 
-        Private Sub New(a As GBACore, b As GBACore, normal As Boolean)
-            IsNormalCable = normal
+        Private Sub New(a As GBACore, b As GBACore, kind As LocalCableKind)
+            Me.Kind = kind
+            If kind = LocalCableKind.Uart Then
+                For Each c In {a, b}
+                    c.uart = New UartPort()
+                    If c.InUartMode() Then c.StoreSio(&H128, CUShort(c.ReadIO16(&H128) And &H7F8FUS))
+                Next
+            End If
             parentCore = a
             childCore = b
             parentOffset = -a.TotalCycles
@@ -104,10 +117,10 @@ Partial Public Class GBACore
         End Sub
 
         Public Shared Function Connect(parent As GBACore, child As GBACore) As MultiplayerCable
-            Return Attach(parent, child, normal:=False)
+            Return Attach(parent, child, LocalCableKind.Multiplayer)
         End Function
 
-        Private Shared Function Attach(parent As GBACore, child As GBACore, normal As Boolean) As MultiplayerCable
+        Private Shared Function Attach(parent As GBACore, child As GBACore, kind As LocalCableKind) As MultiplayerCable
             ArgumentNullException.ThrowIfNull(parent)
             ArgumentNullException.ThrowIfNull(child)
             If parent Is child Then Throw New ArgumentException("Servono due core distinti.")
@@ -117,23 +130,24 @@ Partial Public Class GBACore
                 End If
             Next
             ' Un vecchio start su un'unità prima scollegata non deve bloccare il genitore.
-            If normal Then
+            If kind = LocalCableKind.NormalSerial Then
                 For Each endpoint In {parent, child}
                     If endpoint.InNormalMode() Then endpoint.StoreSio(&H128, CUShort(endpoint.ReadIO16(&H128) And &H5F0BUS))
                 Next
-            ElseIf parent.InMultiplayer() Then
+            ElseIf kind = LocalCableKind.Multiplayer AndAlso parent.InMultiplayer() Then
                 parent.IO(&H128) = parent.IO(&H128) And CByte(&H0F)
             End If
-            Return New MultiplayerCable(parent, child, normal)
+            Return New MultiplayerCable(parent, child, kind)
         End Function
 
         Friend Function IsParent(endpoint As GBACore) As Boolean
-            Return Not IsNormalCable AndAlso endpoint Is parentCore
+            Return Kind = LocalCableKind.Multiplayer AndAlso endpoint Is parentCore
         End Function
 
         Public ReadOnly Property Ready As Boolean
             Get
                 If parentCore Is Nothing OrElse parentCore.IsStopped OrElse childCore.IsStopped Then Return False
+                If Kind = LocalCableKind.Uart Then Return parentCore.InUartMode() AndAlso childCore.InUartMode()
                 If IsNormalCable Then
                     Return parentCore.InNormalMode() AndAlso childCore.InNormalMode() AndAlso
                            ((parentCore.IO(&H128) Xor childCore.IO(&H128)) And 1) <> 0
@@ -233,15 +247,20 @@ Partial Public Class GBACore
             While True
                 Dim a = parentCore.masterClock + parentOffset, b = childCore.masterClock + childOffset
                 Dim common = Math.Min(a, b)
-                If normalNext <> Long.MaxValue AndAlso normalNext <= Math.Min(common, target) Then
-                    NormalEdge()
+                Dim due = If(Kind = LocalCableKind.Uart, UartDeadline(), normalNext)
+                If due <> Long.MaxValue AndAlso due <= Math.Min(common, target) Then
+                    If Kind = LocalCableKind.Uart Then
+                        UartEvent()
+                    Else
+                        NormalEdge()
+                    End If
                     Continue While
                 End If
                 If common >= target Then Exit While
                 Dim left = a <= b
                 Dim c = If(left, parentCore, childCore)
                 If Not c.IsRunning OrElse c.DebuggerPaused Then Throw New InvalidOperationException("Un endpoint non è in esecuzione.")
-                Dim remaining = CInt(Math.Min(target, normalNext) - common)
+                Dim remaining = CInt(Math.Min(target, due) - common)
                 If c.IsStopped AndAlso Not c.StopWakePending Then
                     If left Then parentOffset += remaining Else childOffset += remaining
                 ElseIf c.StepCycle(True, Math.Min(64, remaining)) Then
@@ -256,7 +275,12 @@ Partial Public Class GBACore
             If parentCore Is Nothing Then Return
             CheckBoundary()
             If monitor IsNot Nothing Then monitor.Dispose()
-            If IsNormalCable Then
+            If Kind = LocalCableKind.Uart Then
+                ResetUart(parentCore)
+                ResetUart(childCore)
+                parentCore.uart = Nothing
+                childCore.uart = Nothing
+            ElseIf IsNormalCable Then
                 AbortNormal(parentCore)
                 AbortNormal(childCore)
             Else

@@ -186,6 +186,7 @@ Partial Public Class GBACore
         If clockStopped Then
             If (pending And StopWakeMask()) = 0 Then Return
             clockStopped = False
+            If uart IsNot Nothing Then multiWire.RefreshUart(Me)
             ' Ripartenza digitale come HALT. Nessun tempo di parete viene
             ' addebitato ai timer; il transitorio analogico non è modellato.
         End If

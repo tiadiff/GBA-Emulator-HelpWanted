@@ -37,8 +37,15 @@ Friend NotInheritable Class LocalLinkForm
     Private lastSlot, initialDirectory, suggestedName As String
     Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
 
-    Public Sub New(parentRom As String, childRom As String, bios As String, Optional normal As Boolean = False)
-        Me.Text = If(normal, "VB-GBA | Seriale normale", "VB-GBA | Multiplayer locale")
+    Public Sub New(parentRom As String, childRom As String, bios As String, kind As GBACore.LocalCableKind)
+        Dim titleName As String
+        Select Case kind
+            Case GBACore.LocalCableKind.Multiplayer : titleName = "Multiplayer locale"
+            Case GBACore.LocalCableKind.NormalSerial : titleName = "Seriale normale"
+            Case GBACore.LocalCableKind.Uart : titleName = "UART locale"
+            Case Else : Throw New ArgumentOutOfRangeException(NameOf(kind))
+        End Select
+        Me.Text = "VB-GBA | " & titleName
         Me.StartPosition = FormStartPosition.CenterScreen
         Me.ClientSize = New Size(1000, 535)
         Me.MinimumSize = New Size(690, 390)
@@ -49,8 +56,12 @@ Friend NotInheritable Class LocalLinkForm
 
         parentCore = Boot(parentRom, bios)
         childCore = Boot(childRom, bios)
-        cable = If(normal, GBACore.MultiplayerCable.ConnectNormal(parentCore, childCore), GBACore.MultiplayerCable.Connect(parentCore, childCore))
-        If normal Then
+        Select Case kind
+            Case GBACore.LocalCableKind.NormalSerial : cable = GBACore.MultiplayerCable.ConnectNormal(parentCore, childCore)
+            Case GBACore.LocalCableKind.Uart : cable = GBACore.MultiplayerCable.ConnectUart(parentCore, childCore)
+            Case Else : cable = GBACore.MultiplayerCable.Connect(parentCore, childCore)
+        End Select
+        If kind <> GBACore.LocalCableKind.Multiplayer Then
             seatMenus(0).Text = "P1 · Unità 1"
             seatMenus(1).Text = "P2 · Unità 2"
         End If
@@ -98,7 +109,7 @@ Friend NotInheritable Class LocalLinkForm
                                New ToolStripSeparator(), audioButton, controllerMenu})
         Me.Controls.Add(toolbar)
 
-        Dim modeName = If(normal, "SERIALE NORMALE 8/32 BIT", "MULTIPLAYER LOCALE")
+        Dim modeName = If(kind = GBACore.LocalCableKind.NormalSerial, "SERIALE NORMALE 8/32 BIT", titleName.ToUpperInvariant())
         Dim title = Caption("VB-GBA   /   " & modeName & "     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
         grid.Controls.Add(title, 0, 0)
         grid.SetColumnSpan(title, 2)
@@ -173,7 +184,7 @@ Friend NotInheritable Class LocalLinkForm
                 Case LocalPlayerInput.PadStatus.WaitForNeutral : hint = $"Pad {slot + 1} · rilascia i tasti"
                 Case Else : hint = $"Pad {slot + 1} · pronto"
             End Select
-            Dim role = If(cable.IsNormalCable, $"P{i + 1} · UNITÀ {i + 1}", If(i = 0, "P1 · GENITORE", "P2 · FIGLIO"))
+            Dim role = If(cable.Kind <> GBACore.LocalCableKind.Multiplayer, $"P{i + 1} · UNITÀ {i + 1}", If(i = 0, "P1 · GENITORE", "P2 · FIGLIO"))
             seatLabels(i).Text = role & "  /  " & hint & "  /  " & romNames(i)
             For Each item As ToolStripMenuItem In seatMenus(i).DropDownItems
                 item.Checked = CInt(item.Tag) = slot
@@ -317,7 +328,8 @@ Friend NotInheritable Class LocalLinkForm
             If ticks Mod 15 = 1 Then
                 Dim link = If(cable.Ready, "Cavo pronto", "Cavo in attesa")
                 Dim sound = If(audioNotice <> "", audioNotice, If(outputStarted, "Stereo 44,1 kHz", If(listener = LocalLinkAudio.Source.Muted, "Muto", "Avvio audio…")))
-                status.Text = $"{link}    ·    Scambi completati: {cable.CompletedTransfers:N0}    ·    {sound}"
+                Dim countLabel = If(cable.Kind = GBACore.LocalCableKind.Uart, "Byte trasmessi", "Scambi completati")
+                status.Text = $"{link}    ·    {countLabel}: {cable.CompletedTransfers:N0}    ·    {sound}"
             End If
         Catch ex As Exception
             clock.Stop()
