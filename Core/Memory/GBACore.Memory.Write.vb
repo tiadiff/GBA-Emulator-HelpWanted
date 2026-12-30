@@ -126,6 +126,11 @@ Partial Public Class GBACore
 
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
+                If IsJoyRegister(off) Then
+                    WriteJoyByte(off, b0)
+                    WriteJoyByte(off + 1, b1)
+                    Return
+                End If
                 If off = &H130 Then Return ' KEYINPUT è di sola lettura.
                 If off >= &H120 AndAlso off <= &H126 AndAlso InMultiplayer() Then Return ' SIOMULTI0–3: ricezione.
                 If off = &H12A AndAlso uart IsNot Nothing AndAlso InUartMode() Then
@@ -228,6 +233,10 @@ Partial Public Class GBACore
                 End If
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
+                If IsJoyRegister(off) Then
+                    WriteJoyByte(off, value)
+                    Return
+                End If
                 If off = &H130 OrElse off = &H131 Then Return
                 If off >= &H120 AndAlso off <= &H127 AndAlso InMultiplayer() Then Return
                 If (off And Not 1) = &H12A AndAlso uart IsNot Nothing AndAlso InUartMode() Then

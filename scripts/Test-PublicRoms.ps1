@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -22,6 +22,7 @@ if ($AllCurrent) {
     $IncludeGamepads = $true
     $IncludeNormalSerial = $true
     $IncludeUart = $true
+    $IncludeJoyBus = $true
 }
 if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -157,6 +158,16 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
+    if ($IncludeJoyBus) {
+        Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCube_demo.gba' `
+            'LinkCube_demo.gba' 'e2717b49f3b886b6e5b3ef2d346e8ecd5d535c4378750c00feb05cc82057e815'
+        Invoke-Check -Arguments @('--joybus', (Join-Path $scratch 'LinkCube_demo.gba')) -RequiredLines @(
+            'JoyBus registers: 4/4 commands, wire byte order, mailbox lanes, W1C and independent IF PASS',
+            'JoyBus guards: invalid packets unchanged, exclusive plug, mode gate, HALT and STOP PASS',
+            'LinkCube guest: 4/4 written words displayed; priming read, 1, 1025, reset and clear PASS',
+            'JoyBus solo-slot replay: 3/3 mailbox/IRQ boundaries, fresh core and final files byte-identical'
+        )
+    }
     if ($IncludeUart) {
         Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkUART_demo.gba' `
             'LinkUART_demo.gba' '8ea65b450c8a1b0598395ea634413eab56856984cf8743f61a7563ceba7ed50a'
@@ -290,6 +301,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeJoyBus) {
+            'JoyBus: **4/4** host commands, **4/4** words on the original guest screen, IRQ-driven send/reset and **3/3** single-state replay boundaries.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeUart) {

@@ -183,6 +183,12 @@ Partial Public Class GBACore
                     Case &H130 : Return KeyState And &H3FFUS ' KEYINPUT
                     Case &H132 : Return rawVal And &HC3FFUS ' KEYCNT
                     Case &H134 : Return ReadLinkControl()
+                    Case &H140 : Return rawVal And &H47US
+                    Case &H150, &H152
+                        If consume Then IO(&H158) = IO(&H158) And Not JoyRxPending
+                        Return rawVal
+                    Case &H154, &H156 : Return rawVal
+                    Case &H158 : Return rawVal And JoyFlags
                     ' Metà alta non connessa di RCNT, JOYCNT e JOYSTAT: zero, non open bus.
                     Case &H136, &H142, &H15A : Return 0
 
@@ -237,7 +243,11 @@ Partial Public Class GBACore
             Case &H2 : Return WRAM(CInt(address And &H3FFFF))
             Case &H3 : Return IRAM(CInt(address And &H7FFF))
             Case &H4
-                Return CByte(InternalRead16(address, consume AndAlso (address And 1UI) = 0) >> CInt((address And 1UI) * 8UI))
+                ' Every byte of JOY_RECV is wired. In contrast the unused high
+                ' UART data lane must not consume a queued byte.
+                Dim joyReceive = address >= &H4000150UI AndAlso address <= &H4000153UI
+                Dim readLane = (address And 1UI) = 0 OrElse joyReceive
+                Return CByte(InternalRead16(address, consume AndAlso readLane) >> CInt((address And 1UI) * 8UI))
             Case &H5 : Return PaletteRAM(CInt(address And &H3FF))
             Case &H6
                 Dim a = VideoAddress(address)

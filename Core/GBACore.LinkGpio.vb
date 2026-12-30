@@ -64,7 +64,8 @@ Partial Public Class GBACore
             ArgumentNullException.ThrowIfNull(a)
             ArgumentNullException.ThrowIfNull(b)
             If a.gpioWire IsNot Nothing OrElse b.gpioWire IsNot Nothing OrElse
-                a.multiWire IsNot Nothing OrElse b.multiWire IsNot Nothing Then
+                a.multiWire IsNot Nothing OrElse b.multiWire IsNot Nothing OrElse
+                a.joyHost IsNot Nothing OrElse b.joyHost IsNot Nothing Then
                 Throw New InvalidOperationException("Porta GPIO già collegata.")
             End If
             first = a

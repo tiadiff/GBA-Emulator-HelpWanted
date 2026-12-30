@@ -79,7 +79,8 @@ Partial Public Class GBACore
         End If
     End Sub
 
-    Private Sub CheckPairAccess()
+    Private Sub CheckPairAccess(Optional allowJoySlot As Boolean = False)
+        If joyHost IsNot Nothing AndAlso Not allowJoySlot Then Throw New InvalidOperationException("Scollegare l'host JoyBus prima di riavviare o cambiare cartuccia/BIOS.")
         If multiWire IsNot Nothing Then Throw New InvalidOperationException("Scollegare la coppia multiplayer prima di usare uno slot, riavviare o cambiare cartuccia/BIOS.")
     End Sub
 
@@ -125,7 +126,7 @@ Partial Public Class GBACore
             ArgumentNullException.ThrowIfNull(child)
             If parent Is child Then Throw New ArgumentException("Servono due core distinti.")
             For Each machine In {parent, child}
-                If machine.gpioWire IsNot Nothing OrElse machine.multiWire IsNot Nothing Then
+                If machine.gpioWire IsNot Nothing OrElse machine.multiWire IsNot Nothing OrElse machine.joyHost IsNot Nothing Then
                     Throw New InvalidOperationException("Porta link già occupata.")
                 End If
             Next

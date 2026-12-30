@@ -44,6 +44,12 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Exchange words with a JoyBus peripheral
+
+The [JoyBus Host preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-joybus-host-preview) runs **one GBA cartridge and a local host panel**. Choose **File → Host JoyBus locale…** and open [Rodrigo Alfonso's original LinkCube_demo](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCube_demo.gba). Type `12345678` and click **Invia (15)**: the game displays `305419896`. For the reverse direction click **GBA A**, then **GBA L**, and issue **Leggi (14)** three times, letting the ROM run between clicks. Its first reply is zero; the next two are `1` and `1025`. **Reset bus (FF)** notifies the running game without rebooting it.
+
+The panel shows the bytes sent and returned. There is no GameCube emulator, network connection or physical cable in this mode. [Protocol, state compatibility and test results](docs/test-results.md#local-joybus-host).
+
 ## Two players on one PC
 
 The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-local-link-preview) runs two cartridges side by side. Choose **File → Multiplayer locale (2 GBA)…**, select P1's ROM, then P2's (it can be the same file). Each has its own controls: arrows and **Z/X** for P1; **WASD** and **J/K** for P2. The games exchange 16-bit words over the emulated GBA multiplayer port, not through mirrored keyboard events.

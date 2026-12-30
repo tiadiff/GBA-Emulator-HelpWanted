@@ -153,7 +153,7 @@ Partial Public Class GBACore
     End Function
 
     Public Sub SaveState(path As String)
-        CheckPairAccess()
+        CheckPairAccess(allowJoySlot:=True)
         WriteAtomic(path, EncodeSlot())
     End Sub
 
@@ -188,7 +188,7 @@ Partial Public Class GBACore
     End Class
 
     Public Sub LoadState(path As String)
-        CheckPairAccess()
+        CheckPairAccess(allowJoySlot:=True)
         ApplySlot(PrepareSlot(ReadBounded(path, MaxSlotBytes)))
     End Sub
 

@@ -51,6 +51,9 @@ Public Class Form1
         Dim uartItem As New ToolStripMenuItem("Cavo UART locale…")
         AddHandler uartItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Uart)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), uartItem)
+        Dim joyItem As New ToolStripMenuItem("Host JoyBus locale…")
+        AddHandler joyItem.Click, AddressOf ChooseJoyBus
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), joyItem)
 
         Using iconStream = GetType(Form1).Assembly.GetManifestResourceStream("app.ico")
             Icon = New Icon(iconStream)
@@ -122,6 +125,19 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        If args(1) = "--joybus-host" Then
+            If args.Length < 3 OrElse args.Length > 4 Then
+                StatusLabelStatus.Text = "Uso: --joybus-host <ROM GBA> [BIOS]"
+                Return
+            End If
+            Try
+                ShowJoyBus(args(2), If(args.Length = 4, args(3), Nothing))
+                BeginInvoke(Sub() Close())
+            Catch ex As Exception
+                StatusLabelStatus.Text = "JoyBus: " & ex.Message
+            End Try
+            Return
+        End If
         Dim linkKind As GBACore.LocalCableKind? = Nothing
         Select Case args(1)
             Case "--local-multiplayer" : linkKind = GBACore.LocalCableKind.Multiplayer
@@ -161,6 +177,31 @@ Public Class Form1
         End If
         SetWindowScale(3)
         ResumeEmulation()
+    End Sub
+
+    Private Sub ChooseJoyBus(sender As Object, e As EventArgs)
+        Dim resumeSolo = EmulationRunning
+        Try
+            PauseForFileAccess()
+            If resumeSolo Then Emulator.APU?.StopAudio()
+            Using picker As New OpenFileDialog With {.Filter = "GBA ROMs|*.gba", .Title = "JoyBus · Scegli la cartuccia del GBA"}
+                If picker.ShowDialog(Me) = DialogResult.OK Then ShowJoyBus(picker.FileName, Nothing)
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "Host JoyBus", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        Finally
+            If resumeSolo Then
+                Emulator.APU?.ResumeAudio()
+                ResumeEmulation()
+            End If
+        End Try
+    End Sub
+
+    Private Sub ShowJoyBus(rom As String, bios As String)
+        Using panel As New JoyBusForm(rom, bios)
+            panel.Icon = Me.Icon
+            panel.ShowDialog(Me)
+        End Using
     End Sub
 
     Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind)
