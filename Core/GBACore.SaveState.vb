@@ -241,7 +241,12 @@ Partial Public Class GBACore
         Next
         state.Field(CPSR)
         state.Field(ExePC)
-        state.Field(KeyState)
+        ' Ripristino dei pin, non un nuovo evento fisico: non invocare il setter.
+        state.Field(keyInput)
+        If state.Reading Then
+            keyInput = keyInput And KeyBits
+            IO(&H133) = IO(&H133) And &HC3
+        End If
         state.Field(InternalVCount)
         state.Field(CycleCount)
         state.Field(WaitCnt)

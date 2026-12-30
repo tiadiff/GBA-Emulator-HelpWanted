@@ -16,6 +16,14 @@ Partial Public Class GBACore
     Private irqReady As Long = Long.MaxValue
     Private frameReady As Boolean
 
+    Friend ReadOnly Property CyclesUntilFrame As Integer
+        Get
+            Dim lines = (160 - InternalVCount + 228) Mod 228
+            Dim clocks = lines * LineClocks - CycleCount
+            Return If(clocks > 0, clocks, clocks + 228 * LineClocks)
+        End Get
+    End Property
+
     Public ReadOnly Property TotalCycles As Long
         Get
             Return masterClock
@@ -29,6 +37,12 @@ Partial Public Class GBACore
     End Function
 
     Public Function StepCycle(batchHalt As Boolean) As Boolean
+        Return StepCycle(batchHalt, Integer.MaxValue)
+    End Function
+
+    ' Uno scheduler di input può interrompere il salto in HALT al clock del
+    ' prossimo evento. Le istruzioni in esecuzione rimangono indivisibili.
+    Public Function StepCycle(batchHalt As Boolean, haltLimit As Integer) As Boolean
         If Not IsRunning Then Return False
         frameReady = False
 
@@ -102,7 +116,7 @@ Partial Public Class GBACore
             If pipelineEmpty Then RefillPipeline()
         Else
             ' In HALT le periferiche restano attive, la CPU non effettua fetch.
-            AdvanceHardware(If(batchHalt, HaltClocks(), 1))
+            AdvanceHardware(If(batchHalt, Math.Min(HaltClocks(), Math.Max(1, haltLimit)), 1))
         End If
 
         If dmaQueued <> 0 Then ServiceDMA()

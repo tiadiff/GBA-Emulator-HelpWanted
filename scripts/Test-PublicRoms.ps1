@@ -2,7 +2,7 @@
 # an extracted release instead of building. No BIOS or real game saves are used.
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
-      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$AllCurrent)
+      [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -12,6 +12,7 @@ if ($AllCurrent) {
     $IncludeRasterWindows = $true
     $IncludeRasterEffects = $true
     $IncludeRasterPalette = $true
+    $IncludeKeypad = $true
 }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -109,6 +110,14 @@ try {
         'detect-save-type.gba' 'd579cecae5b7ce85a54b44dfe467256b963e87852a873e13f531f5a2a852d5f2'
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if ($IncludeKeypad) {
+        Get-VerifiedInput 'https://github.com/mgba-emu/mgba/files/8403149/tellinglys-gba-0.01.zip' `
+            'tellinglys.zip' 'dda62304b7f299a24e78c0d407af3f194bfb2275c43e512190f4e094bccac810'
+        Expand-Rom 'tellinglys.zip' 'tellinglys.gba' 'tellinglys.gba' 13328
+        Invoke-Check -Arguments @('--keypad') -RequiredLines @('Keypad bus, HALT, slot and host-timeline checks: 35/35')
+        Invoke-Check -Arguments @('--keypad-rom', (Join-Path $scratch 'tellinglys.gba')) `
+            -RequiredLines @('Telling LYs: spread and fixed-line verdicts PASS (HLE)')
+    }
     $suite = Join-Path $scratch 'suite.gba'
     Expand-Rom 'mgba-r83.zip' 'suite.gba' 'suite.gba' 524288
     if ($IncludeWindowRoms) {
@@ -182,6 +191,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeRasterPalette) {
             'Palette RAM: **22/22** timed bus fixtures, split CPU/DMA word writes, dense and mid-dot restores, and all **4/4** full-frame Palette Gems checkpoints passed.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeKeypad) {
+            'Input: **35/35** keypad checks. The original Telling LYs? ROM displays **Pass** for spread input and **Incorrect behavior** for the deliberately fixed-line control.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
     }

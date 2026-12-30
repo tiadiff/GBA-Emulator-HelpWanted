@@ -155,7 +155,7 @@ Partial Public Class GBACore
         Array.Clear(WinMaskCache, 0, WinMaskCache.Length)
         Array.Clear(ObjWinPixelsCache, 0, ObjWinPixelsCache.Length)
 
-        KeyState = &H3FF
+        keyInput = KeyBits
 
         Array.Clear(UserRegs, 0, UserRegs.Length)
         Array.Clear(FIQRegs, 0, FIQRegs.Length)

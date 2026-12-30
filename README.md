@@ -44,6 +44,10 @@ The same tests caught a save-state bug that a screenshot would miss: after a rel
 
 Two additional [cartridge diagnostics](docs/test-results.md#cartridge-clock-and-eeprom) now pass with HLE and with a local BIOS. The RTC ROM detects the clock and passes its **17 serial-interface tests**. The save detector correctly reports **512 bytes** and **8 KiB** on the two EEPROM configurations; both raw saves also match the data the ROM wrote. These checks are separate from the 19 hardware ROMs above.
 
+## Keypad interrupts and input timing
+
+On `main`, a button press can raise the GBA keypad interrupt and wake a waiting game; it is no longer restricted to a single point in the LCD frame. The [Telling LYs? test and input protocol](docs/test-results.md#keypad-interrupts-and-sub-frame-input) check both a real *Pass* screen and the expected *Incorrect behavior* screen when all inputs are deliberately sent on one scanline. These changes are newer than the Palette Raster download.
+
 ## Palette colours can change during scanout
 
 The [Palette Raster preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-palette-preview) tracks PRAM writes without repainting pixels that have already used the old colour. The top layer and an alpha partner can sample the same palette entry at different times in one pixel. In [Palette Gems](docs/test-results.md#mid-line-palette-ram), the three crystals use just two changing inks. All four captures match an independent emulator in raw RGB; the previous live frame differed at 8,150 pixels. This preview also includes the mid-line colour effects below.
@@ -98,7 +102,7 @@ The source build now decodes 4- and 8-bit Huffman assets and applies all three G
 | DMA | Validate overlapping transfers, sound FIFOs and edge cases outside v0-r83 |
 | Graphics | Mid-fetch OAM/VRAM updates, data-dependent PRAM bus contention, and physical measurements of colour rounding and the short OBJ cutoff |
 | Cartridge peripherals | RTC alarm, cartridge IRQ output and detection for clocks without the SDK signature; solar and motion sensors |
-| Input | Broader controller support and configurable gamepad bindings |
+| Input | Physical-controller latency measurements, broader device support and configurable gamepad bindings |
 | Tests | Check more ROMs, newer suite revisions, untested BIOS services and continuous-session behavior |
 
 You do not need to know the GBA already. The [open issues](https://github.com/tiadiff/GBA-Emulator-HelpWanted/issues) and [contribution guide](CONTRIBUTING.md) explain how to begin.

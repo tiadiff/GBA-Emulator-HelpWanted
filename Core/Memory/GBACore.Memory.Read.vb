@@ -173,7 +173,7 @@ Partial Public Class GBACore
                     ' --- SERIAL/KEYPAD/JOYPAD ---
                     Case &H120, &H122, &H128 : Return rawVal ' Seriale (semplificato)
                     Case &H130 : Return KeyState And &H3FFUS ' KEYINPUT
-                    Case &H132 : Return rawVal And &HFFFFUS ' KEYCNT
+                    Case &H132 : Return rawVal And &HC3FFUS ' KEYCNT
                     Case &H134 : Return rawVal And &H8000US ' RCNT (semplificato)
                     ' Metà alta non connessa di RCNT, JOYCNT e JOYSTAT: zero, non open bus.
                     Case &H136, &H142, &H15A : Return 0

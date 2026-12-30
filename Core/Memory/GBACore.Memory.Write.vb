@@ -126,6 +126,11 @@ Partial Public Class GBACore
 
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
+                If off = &H130 Then Return ' KEYINPUT è di sola lettura.
+                If off = &H132 Then
+                    WriteKeyControl(value)
+                    Return
+                End If
                 If off = &H204 Then
                     WaitCnt = value And &H5FFFUS
                     BreakFetchSequence()
@@ -205,6 +210,14 @@ Partial Public Class GBACore
                 End If
                 Dim off = CInt(address And &HFFFFFFUI)
                 If off >= IO.Length Then Return
+                If off = &H130 OrElse off = &H131 Then Return
+                If (off And Not 1) = &H132 Then
+                    Dim old = ReadIO16(&H132)
+                    Dim pair = If((off And 1) = 0, (old And &HFF00US) Or CUShort(value),
+                                  (old And &HFFUS) Or (CUShort(value) << 8))
+                    WriteKeyControl(pair)
+                    Return
+                End If
                 If (off And Not 1) = &H204 OrElse (off >= &H100 AndAlso off <= &H10F) Then
                     Dim prev As UShort = WaitCnt
                     If off < &H110 Then

@@ -36,7 +36,40 @@ Partial Public Class GBACore
     Private OAM(1023) As Byte
 
     Private IO(1023) As Byte
-    Public KeyState As UShort = &H3FF
+    Private Const KeyBits As UShort = &H3FFUS
+    Private Const KeyIrq As Integer = &H1000
+    Private keyInput As UShort = KeyBits
+
+    ' Solo il thread di emulazione modifica il core. Il fronte è determinato
+    ' dai pin e da KEYCNT, già presenti negli slot: nessun contatore host nascosto.
+    Public Property KeyState As UShort
+        Get
+            Return keyInput
+        End Get
+        Set(value As UShort)
+            Dim updated = CUShort(value And KeyBits)
+            If keyInput = updated Then Return
+            Dim ctrl = ReadIO16(&H132)
+            Dim wasMatched = KeyIrqMatch(keyInput, ctrl)
+            keyInput = updated
+            If Not wasMatched AndAlso KeyIrqMatch(updated, ctrl) Then RequestInterrupt(KeyIrq, masterClock)
+        End Set
+    End Property
+
+    Private Shared Function KeyIrqMatch(pins As UShort, ctrl As UShort) As Boolean
+        If (ctrl And &H4000US) = 0 Then Return False
+        Dim selected = ctrl And KeyBits
+        Dim down = CUShort((Not pins) And selected)
+        Return If((ctrl And &H8000US) <> 0, down = selected, down <> 0)
+    End Function
+
+    Private Sub WriteKeyControl(value As UShort)
+        Dim old = ReadIO16(&H132)
+        Dim ctrl = CUShort(value And &HC3FFUS)
+        IO(&H132) = CByte(ctrl And &HFFUS)
+        IO(&H133) = CByte(ctrl >> 8)
+        If Not KeyIrqMatch(keyInput, old) AndAlso KeyIrqMatch(keyInput, ctrl) Then RequestInterrupt(KeyIrq, masterClock)
+    End Sub
 
     Public Shared ReadOnly IOReadMask As UShort() = New UShort(511) {
     &HFFFFUS, &H0US, &HFFFFUS, &HFFUS, &H0US, &H0US, &H0US, &HFFFFUS, ' 00E

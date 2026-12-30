@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--keypad"]) return KeypadChecks.RunCore();
+if (args is ["--keypad-rom", ..]) return KeypadChecks.Run(args);
 if (args is ["--raster-palette" or "--write-palette-gems", ..]) return PaletteRasterChecks.Run(args);
 if (args is ["--raster-effects" or "--write-prism-rom", ..]) return RasterEffectChecks.Run(args);
 if (args is ["--raster-windows" or "--write-window-loom", ..]) return RasterWindowChecks.Run(args);
@@ -36,6 +38,8 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       " + RasterWindowChecks.Usage);
     Console.Error.WriteLine("       " + RasterEffectChecks.Usage);
     Console.Error.WriteLine("       " + PaletteRasterChecks.Usage);
+    Console.Error.WriteLine("       HeadlessTest --keypad");
+    Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");
     Console.Error.WriteLine("       " + WindowChecks.Usage);
     Console.Error.WriteLine("       " + BiosAffineChecks.Usage);

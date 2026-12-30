@@ -22,7 +22,9 @@ Public Class Form1
     Private RecentROMsFile As String = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "recent_roms.txt")
     Private WithEvents SaveTimer As New System.Windows.Forms.Timer()
 
-    Private KeyboardState As UShort = 1023
+    Private KeyboardState As UShort = 1023 ' solo thread della finestra
+    Private ReadOnly inputTimeline As New KeypadTimeline()
+    Private nextGamepadPoll As Long
     Private _fastForwardPressed As Integer = 0
 
     <StructLayout(LayoutKind.Sequential)>
@@ -325,7 +327,52 @@ Public Class Form1
         ScreenBox.Invalidate()
     End Sub
 
+    Private Sub PollGamepad(Optional force As Boolean = False)
+        Dim now = Stopwatch.GetTimestamp()
+        If Not force AndAlso now < nextGamepadPoll Then Return
+        Dim connected As Boolean = False
+        Dim gpState As UShort = 1023
+        If XInputAvailable AndAlso Threading.Volatile.Read(IsAppActive) Then
+            Dim xs As New XINPUT_STATE()
+            Dim res As Integer
+            If UseXInput13 Then
+                res = XInputGetState_1_3(0, xs)
+            Else
+                res = XInputGetState(0, xs)
+            End If
+
+            connected = res = 0
+            If connected Then
+                Dim btns = xs.Gamepad.wButtons
+                If (btns And &H1000) <> 0 Then gpState = gpState And Not 1US ' A
+                If (btns And &H2000) <> 0 OrElse (btns And &H4000) <> 0 Then gpState = gpState And Not 2US ' B / X
+                If (btns And &H20) <> 0 Then gpState = gpState And Not 4US ' Select
+                If (btns And &H10) <> 0 Then gpState = gpState And Not 8US ' Start
+                If (btns And &H8) <> 0 OrElse xs.Gamepad.sThumbLX > 16000 Then gpState = gpState And Not 16US ' Right
+                If (btns And &H4) <> 0 OrElse xs.Gamepad.sThumbLX < -16000 Then gpState = gpState And Not 32US ' Left
+                If (btns And &H1) <> 0 OrElse xs.Gamepad.sThumbLY > 16000 Then gpState = gpState And Not 64US ' Up
+                If (btns And &H2) <> 0 OrElse xs.Gamepad.sThumbLY < -16000 Then gpState = gpState And Not 128US ' Down
+                If (btns And &H200) <> 0 Then gpState = gpState And Not 256US ' R
+                If (btns And &H100) <> 0 Then gpState = gpState And Not 512US ' L
+            End If
+        End If
+        inputTimeline.SetGamepad(gpState)
+        ' Campionamento del controller anche durante l'attesa del frame: non
+        ' assegnare sistematicamente a VBlank il momento del pulsante.
+        nextGamepadPoll = now + Math.Max(1L, Stopwatch.Frequency \ If(connected, 250, 4))
+    End Sub
+
     Private Sub EmulationLoop()
+        PollGamepad(force:=True)
+        inputTimeline.BeginRun()
+        Try
+            RunFrames()
+        Finally
+            inputTimeline.EndRun()
+        End Try
+    End Sub
+
+    Private Sub RunFrames()
         Dim sw As New Stopwatch()
         sw.Start()
 
@@ -349,32 +396,8 @@ Public Class Form1
 
         While EmulationRunning AndAlso Emulator.IsRunning
             Try
-                Dim gpState As UShort = 1023
-                If XInputAvailable Then
-                    Dim xs As New XINPUT_STATE()
-                    Dim res As Integer
-                    If UseXInput13 Then
-                        res = XInputGetState_1_3(0, xs)
-                    Else
-                        res = XInputGetState(0, xs)
-                    End If
-
-                    If res = 0 Then ' ERROR_SUCCESS
-                        Dim btns = xs.Gamepad.wButtons
-                        If (btns And &H1000) <> 0 Then gpState = gpState And Not 1US ' A
-                        If (btns And &H2000) <> 0 OrElse (btns And &H4000) <> 0 Then gpState = gpState And Not 2US ' B / X
-                        If (btns And &H20) <> 0 Then gpState = gpState And Not 4US ' Select
-                        If (btns And &H10) <> 0 Then gpState = gpState And Not 8US ' Start
-                        If (btns And &H8) <> 0 OrElse xs.Gamepad.sThumbLX > 16000 Then gpState = gpState And Not 16US ' Right
-                        If (btns And &H4) <> 0 OrElse xs.Gamepad.sThumbLX < -16000 Then gpState = gpState And Not 32US ' Left
-                        If (btns And &H1) <> 0 OrElse xs.Gamepad.sThumbLY > 16000 Then gpState = gpState And Not 64US ' Up
-                        If (btns And &H2) <> 0 OrElse xs.Gamepad.sThumbLY < -16000 Then gpState = gpState And Not 128US ' Down
-                        If (btns And &H200) <> 0 Then gpState = gpState And Not 256US ' R
-                        If (btns And &H100) <> 0 Then gpState = gpState And Not 512US ' L
-                    End If
-                End If
-                Emulator.KeyState = KeyboardState And gpState
-                
+                PollGamepad()
+                Dim nextInput = inputTimeline.BeginFrame(Emulator)
                 Dim isFF As Boolean = Threading.Volatile.Read(_fastForwardPressed) = 1 AndAlso IsAppActive
                 Emulator.FastForwarding = isFF
 
@@ -383,8 +406,11 @@ Public Class Form1
 
                 cpuTime.Restart()
                 While Not frameReady
-                    frameReady = Emulator.StepCycle(batchHalt:=True)
+                    If nextInput <= Emulator.TotalCycles Then nextInput = inputTimeline.ApplyDue(Emulator)
+                    Dim limit = If(nextInput = Long.MaxValue, Integer.MaxValue, CInt(nextInput - Emulator.TotalCycles))
+                    frameReady = Emulator.StepCycle(batchHalt:=True, haltLimit:=limit)
                     cycles += 1
+                    If (cycles And 127) = 0 Then PollGamepad()
                     If cycles > MAX_FAILSAFE Then
                         ' Failsafe: non siamo riusciti a completare un frame in tempo.
                         ' Renderizza comunque quello che abbiamo e vai avanti.
@@ -462,6 +488,7 @@ Public Class Form1
 
                 If targetMs > 0 Then
                     While sw.ElapsedTicks < targetTicks
+                        PollGamepad()
                         Dim msLeft = (targetTicks - sw.ElapsedTicks) * 1000 \ Stopwatch.Frequency
                         If msLeft > 5 Then
                             Threading.Thread.Sleep(0) ' Cede solo il time-slice
@@ -504,35 +531,41 @@ Public Class Form1
         ScreenBox.Image = bmp
     End Sub
 
-    ' In Form1.vb
+    Private Function KeyMask(key As Integer) As UShort
+        Dim mask As UShort = 0
+        Dim cfg = ConfigManager.CurrentConfig
+        If key = cfg.KeyA Then mask = mask Or 1US
+        If key = cfg.KeyB Then mask = mask Or 2US
+        If key = cfg.KeySelect Then mask = mask Or 4US
+        If key = cfg.KeyStart Then mask = mask Or 8US
+        If key = cfg.KeyRight Then mask = mask Or 16US
+        If key = cfg.KeyLeft Then mask = mask Or 32US
+        If key = cfg.KeyUp Then mask = mask Or 64US
+        If key = cfg.KeyDown Then mask = mask Or 128US
+        If key = cfg.KeyR Then mask = mask Or 256US
+        If key = cfg.KeyL Then mask = mask Or 512US
+        Return mask
+    End Function
+
     Private Sub Form1_KeyDown(sender As Object, e As KeyEventArgs) Handles MyBase.KeyDown
         Dim key = CInt(e.KeyCode)
-        If key = ConfigManager.CurrentConfig.KeyA Then KeyboardState = KeyboardState And Not 1US
-        If key = ConfigManager.CurrentConfig.KeyB Then KeyboardState = KeyboardState And Not 2US
-        If key = ConfigManager.CurrentConfig.KeySelect Then KeyboardState = KeyboardState And Not 4US
-        If key = ConfigManager.CurrentConfig.KeyStart Then KeyboardState = KeyboardState And Not 8US
-        If key = ConfigManager.CurrentConfig.KeyRight Then KeyboardState = KeyboardState And Not 16US
-        If key = ConfigManager.CurrentConfig.KeyLeft Then KeyboardState = KeyboardState And Not 32US
-        If key = ConfigManager.CurrentConfig.KeyUp Then KeyboardState = KeyboardState And Not 64US
-        If key = ConfigManager.CurrentConfig.KeyDown Then KeyboardState = KeyboardState And Not 128US
-        If key = ConfigManager.CurrentConfig.KeyR Then KeyboardState = KeyboardState And Not 256US
-        If key = ConfigManager.CurrentConfig.KeyL Then KeyboardState = KeyboardState And Not 512US
+        KeyboardState = KeyboardState And Not KeyMask(key)
+        inputTimeline.SetKeyboard(KeyboardState)
         If key = ConfigManager.CurrentConfig.KeyFastForward Then Threading.Interlocked.Exchange(_fastForwardPressed, 1)
     End Sub
 
     Private Sub Form1_KeyUp(sender As Object, e As KeyEventArgs) Handles MyBase.KeyUp
         Dim key = CInt(e.KeyCode)
-        If key = ConfigManager.CurrentConfig.KeyA Then KeyboardState = KeyboardState Or 1US
-        If key = ConfigManager.CurrentConfig.KeyB Then KeyboardState = KeyboardState Or 2US
-        If key = ConfigManager.CurrentConfig.KeySelect Then KeyboardState = KeyboardState Or 4US
-        If key = ConfigManager.CurrentConfig.KeyStart Then KeyboardState = KeyboardState Or 8US
-        If key = ConfigManager.CurrentConfig.KeyRight Then KeyboardState = KeyboardState Or 16US
-        If key = ConfigManager.CurrentConfig.KeyLeft Then KeyboardState = KeyboardState Or 32US
-        If key = ConfigManager.CurrentConfig.KeyUp Then KeyboardState = KeyboardState Or 64US
-        If key = ConfigManager.CurrentConfig.KeyDown Then KeyboardState = KeyboardState Or 128US
-        If key = ConfigManager.CurrentConfig.KeyR Then KeyboardState = KeyboardState Or 256US
-        If key = ConfigManager.CurrentConfig.KeyL Then KeyboardState = KeyboardState Or 512US
+        KeyboardState = KeyboardState Or KeyMask(key)
+        inputTimeline.SetKeyboard(KeyboardState)
         If key = ConfigManager.CurrentConfig.KeyFastForward Then Threading.Interlocked.Exchange(_fastForwardPressed, 0)
+    End Sub
+
+    Private Sub ReleaseInput()
+        KeyboardState = &H3FFUS
+        inputTimeline.SetKeyboard(KeyboardState)
+        inputTimeline.SetGamepad(&H3FFUS)
+        Threading.Interlocked.Exchange(_fastForwardPressed, 0)
     End Sub
 
     Private Sub PauseResumeToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles PauseResumeToolStripMenuItem.Click
@@ -553,6 +586,7 @@ Public Class Form1
     End Sub
 
     Public Sub ApplySettings()
+        ReleaseInput()
         SetWindowScale(ConfigManager.CurrentConfig.WindowScale)
         ScreenBox.Invalidate() ' Forza il ridisegno per applicare il filtro bilineare se cambiato
         If Emulator.APU IsNot Nothing Then
@@ -618,7 +652,7 @@ Public Class Form1
 
     Private Sub Form1_Deactivate(sender As Object, e As EventArgs) Handles Me.Deactivate
         IsAppActive = False
-        Threading.Interlocked.Exchange(_fastForwardPressed, 0)
+        ReleaseInput()
         WasRunningBeforeDeactivate = EmulationRunning
         If EmulationRunning AndAlso ConfigManager.CurrentConfig.PauseOnDefocus Then
             PauseEmulation()

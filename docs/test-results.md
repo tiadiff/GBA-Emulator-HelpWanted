@@ -46,7 +46,7 @@ On Windows, with the .NET 8 SDK installed, run the same checks from the reposito
 .\scripts\Test-PublicRoms.ps1 -AllCurrent
 ```
 
-The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-AllCurrent` enables the complete current set. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. The Palette Raster preview accepts `-AllCurrent`. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
+The optional `-IncludeCodecRom` and `-IncludeAffineRom` switches run the original diagnostics below. `-IncludeWindowRoms` also runs Vulcalien's two unmodified ROMs and the analytical window scenes. `-IncludeSpriteFetch` adds the public Max Sprites test and the generated fetch workloads. `-IncludeRasterWindows` adds the timed window bus fixtures, slot replay and the original Window Loom ROM. `-IncludeRasterEffects` adds live colour coefficients and Prism Bands. `-IncludeRasterPalette` adds the timed PRAM tests, two-beat stores, v5 replay and Palette Gems. `-IncludeKeypad` fetches the pinned Telling LYs? ROM and runs both the positive and negative input traces. `-AllCurrent` enables the complete current set. For old downloads keep the checks they support: none of the optional switches for HLE/RTC, only the codec and affine switches for Affine Atlas, and the five switches up through `-IncludeRasterWindows` for Raster Window. For the Palette Raster preview, use the switches through `-IncludeRasterPalette` but omit `-IncludeKeypad`; those packaged binaries predate the input checks. The script shipped at that preview tag still has its older `-AllCurrent` set. Those packages do not acquire new commands from this script. To check an extracted build instead of rebuilding, append `-Runner C:\GBA\VB-GBA\HeadlessTest.exe` and use the .NET 8 Desktop Runtime. See the [actual job logs](https://github.com/tiadiff/GBA-Emulator-HelpWanted/actions/workflows/windows-hle.yml).
 
 ### Manual suite run
 
@@ -395,6 +395,31 @@ dotnet run --project HeadlessTest -c Release -- --write-palette-gems C:\GBA\pale
 ```
 
 [Original MIT generator](../HeadlessTest/PaletteGemsRom.cs) · [Runner and geometric checks](../HeadlessTest/PaletteRasterChecks.cs). The 42,192-byte guest image has SHA-256 `408b4c66a9fa7b7e8b6a1e09e49960364b3efe839cb72177aed14d827f427b2f`, contains no proprietary logo or firmware and requires direct boot. Hold **A** for a single palette or **B** to exchange the two later colour pairs; release for the live three-colour layout. Export creates a new file only.
+
+## Keypad interrupts and sub-frame input
+
+**Source build after the Palette Raster preview.** The original [Telling LYs? 0.01 by Damian Yerrick](https://github.com/mgba-emu/mgba/issues/2490) waits for keypad interrupts, reads VCOUNT in guest code, and gives its own verdict after all ten keys have been pressed. Its author reports *Pass* on an AGB-001. In VB-GBA `d1e2262`, pressing A changed KEYINPUT to `03FE` but never set IF bit 12; the unmodified ROM remained at its initial prompt. The updated Windows app reaches the actual *Pass* screen with ten keyboard messages delivered to its own window. No ROM patches, VCOUNT overrides or random input delays are used.
+
+| Trace on the same original ROM | Before, HLE / local BIOS | Updated HLE / local BIOS |
+| :--- | :--- | :--- |
+| One press per key at scanlines `16,83,132,31,101,53,149,67,114,44` | Stuck on the first press | The guest reports those ten scanlines and shows **Pass** |
+| Same inputs, always at line 83 | Stuck on the first press | The guest reports ten 83s and shows **Incorrect behavior**, as intended |
+
+These are two input schedules on **one ROM**, not two passing games. The headless trace injects at clock 80 of each explicitly chosen line; this is separate from the Windows frontend clock. The runner checks the arrow position set by the guest and the displayed background against the author's indexed artwork, excluding only the rightmost 8-pixel sprite column. The ROM is zlib-licensed. [Author's archive](https://github.com/mgba-emu/mgba/files/8403149/tellinglys-gba-0.01.zip), ROM SHA-256 `7f20650194f3a24336a26029c77e6d5d9ec851dd2aca2abae050c09c32ea270f`. CI downloads the archive from the author, checks its digest and reads only `tellinglys.gba`; it never uploads the ROM. No physical console or physical XInput pad was measured in this run.
+
+**Core behavior.** KEYINPUT is active low and read only. KEYCNT uses bits 0–9 and 14–15; byte writes update their own lane. The model latches IF bit 12 when the enabled OR/AND comparison changes from false to true, including when software arms an already-held match. Unselected extra keys do not veto an AND chord. Clearing IF while a chord is held does not itself request another interrupt. HALT wake follows IE/IF; taking the IRQ vector also requires IME and an unmasked CPSR. The 35 local fixtures exercise all ten bits, control transitions, wake-up, register masks, state restore and the frontend timeline. The empty-AND truth value and the retrigger policy during overlapping held chords are explicit model choices, not hardware findings from this ROM. This does not implement or certify the distinct STOP power mode, switch bounce, or exact keypad synchronizer latency.
+
+**Windows input.** Keyboard transitions are timestamped in the UI and consumed only by the emulation thread. XInput is sampled at a nominal 250 Hz while connected, including during frame pacing; actual sampling is subject to Windows scheduling. Keyboard and pad are merged before a transition is queued. The elapsed host interval is replayed at corresponding offsets in the following emulated frame: this intentionally buffers by approximately one host frame, rather than claiming zero lag. A running instruction remains indivisible; batched HALT stops at the next scheduled input. Focus loss clears host holds, and resuming discards stale queued events. Repeated identical states are ignored. At most 512 unsent transitions are retained; an exceptional overload drops the oldest snapshots, not the latest physical state. The host queue is not part of an emulator slot.
+
+**Compatibility.** No new slot section or version is needed. KEYINPUT, IO registers, IF and processor state were already stored. Loading a held, acknowledged chord restores the pins without manufacturing a new edge. This is a source build: external .NET callers that previously accessed the public `KeyState` field directly must rebuild against the new property. Normal in-game saves are unchanged.
+
+```powershell
+dotnet run --project HeadlessTest -c Release -- --keypad
+dotnet run --project HeadlessTest -c Release -- --keypad-rom C:\GBA\tellinglys.gba
+dotnet run --project HeadlessTest -c Release -- --keypad-rom C:\GBA\tellinglys.gba C:\GBA\my-bios.bin
+```
+
+[GBATEK keypad registers](https://problemkaputt.de/gbatek-gba-keypad-input.htm) · [GBATEK HALT](https://problemkaputt.de/gbatek-bios-halt-functions.htm) · [Developer discussion of held keys and switch bounce](https://gbadev.net/forum-archive/thread/4/10363.html) · [Test runner](../HeadlessTest/KeypadChecks.cs).
 
 ## Implementation references
 
