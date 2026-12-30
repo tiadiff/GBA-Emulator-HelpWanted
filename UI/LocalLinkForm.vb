@@ -1,4 +1,5 @@
 Imports System.Diagnostics
+Imports Seat = WinFormsApp1.LocalPlayerInput.Seat
 Imports NAudio.Wave
 Imports System.Drawing.Drawing2D
 Imports System.Drawing.Imaging
@@ -24,7 +25,14 @@ Friend NotInheritable Class LocalLinkForm
     Private audioNotice As String = ""
     Private ReadOnly parentScreen, childScreen As New LinkScreen()
     Private ReadOnly status As New Label()
-    Private parentKeys, childKeys As Integer
+    Private ReadOnly playerInput As New LocalPlayerInput(New WindowsGamepads())
+    Private ReadOnly controllerMenu As New ToolStripDropDownButton("Controller")
+    Private ReadOnly seatMenus As ToolStripMenuItem() = {New ToolStripMenuItem("P1 · Genitore"), New ToolStripMenuItem("P2 · Figlio")}
+    Private ReadOnly seatLabels(1) As Label
+    Private ReadOnly romNames(1) As String
+    Private ReadOnly shownSlots As Integer() = {-2, -2}
+    Private ReadOnly shownStates(1) As LocalPlayerInput.PadStatus
+    Private windowActive, inputPopup As Boolean
     Private ticks As Integer
     Private lastSlot, initialDirectory, suggestedName As String
     Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
@@ -45,6 +53,8 @@ Friend NotInheritable Class LocalLinkForm
         monitor = cable.OpenAudioMonitor()
         listener = If(ConfigManager.CurrentConfig.EnableAudio, LocalLinkAudio.Source.Both, LocalLinkAudio.Source.Muted)
 
+        romNames(0) = IO.Path.GetFileName(parentRom)
+        romNames(1) = IO.Path.GetFileName(childRom)
         initialDirectory = IO.Path.GetDirectoryName(IO.Path.GetFullPath(parentRom))
         suggestedName = IO.Path.GetFileNameWithoutExtension(parentRom) & "-coppia.gbalink"
         Dim grid As New TableLayoutPanel With {
@@ -75,15 +85,24 @@ Friend NotInheritable Class LocalLinkForm
         Next
         audioButton.ToolTipText = "Uscita stereo locale · F6 cambia ascolto"
         UpdateAudioMenu()
-        toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton, New ToolStripSeparator(), audioButton})
+        BuildControllerMenu()
+        For Each menu In {controllerMenu, audioButton}
+            AddHandler menu.DropDownOpened, Sub() SetInputPopup(True)
+            AddHandler menu.DropDownClosed, Sub() SetInputPopup(False)
+        Next
+        toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton,
+                               New ToolStripSeparator(), audioButton, controllerMenu})
         Me.Controls.Add(toolbar)
 
         Dim title = Caption("VB-GBA   /   MULTIPLAYER LOCALE     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
         grid.Controls.Add(title, 0, 0)
         grid.SetColumnSpan(title, 2)
         Dim blue = Color.FromArgb(117, 214, 244), amber = Color.FromArgb(252, 196, 111)
-        grid.Controls.Add(Caption("P1  ·  GENITORE     /     " & IO.Path.GetFileName(parentRom), blue), 0, 1)
-        grid.Controls.Add(Caption("P2  ·  FIGLIO     /     " & IO.Path.GetFileName(childRom), amber), 1, 1)
+        seatLabels(0) = Caption("", blue)
+        seatLabels(1) = Caption("", amber)
+        grid.Controls.Add(seatLabels(0), 0, 1)
+        grid.Controls.Add(seatLabels(1), 1, 1)
+        ShowAssignments()
         grid.Controls.Add(parentScreen, 0, 2)
         grid.Controls.Add(childScreen, 1, 2)
         grid.Controls.Add(Caption("Frecce: direzione    Z / X: A / B    C / V: L / R" & vbCrLf & "Invio: Start    Backspace: Select", blue), 0, 3)
@@ -94,6 +113,77 @@ Friend NotInheritable Class LocalLinkForm
         grid.Controls.Add(status, 0, 4)
         grid.SetColumnSpan(status, 2)
         AddHandler clock.Tick, AddressOf AdvancePair
+    End Sub
+
+    Private Sub BuildControllerMenu()
+        controllerMenu.ToolTipText = "Assegna i controller XInput · F7 scambia solo i pad"
+        AddHandler controllerMenu.DropDownOpening, Sub() RefreshControllerList()
+        For Each player In {Seat.Parent, Seat.Child}
+            Dim current = player
+            Dim menu = seatMenus(CInt(current))
+            For slot = LocalPlayerInput.NoPad To 3
+                Dim selected = slot
+                Dim item As New ToolStripMenuItem(If(slot < 0, "Solo tastiera", $"Pad {slot + 1}")) With {.Tag = slot}
+                AddHandler item.Click, Sub()
+                                           playerInput.Assign(current, selected)
+                                           ShowAssignments()
+                                       End Sub
+                menu.DropDownItems.Add(item)
+            Next
+            controllerMenu.DropDownItems.Add(menu)
+        Next
+        Dim swap As New ToolStripMenuItem("Scambia i pad (F7)")
+        AddHandler swap.Click, Sub() SwapControllers()
+        controllerMenu.DropDownItems.Add(New ToolStripSeparator())
+        controllerMenu.DropDownItems.Add(swap)
+    End Sub
+
+    Private Sub RefreshControllerList()
+        Dim connected = playerInput.InspectSlots()
+        For Each menu In seatMenus
+            For Each item As ToolStripMenuItem In menu.DropDownItems
+                Dim slot = CInt(item.Tag)
+                If slot >= 0 Then item.Text = $"Pad {slot + 1} · " & If(connected(slot), "collegato", "assente")
+            Next
+        Next
+    End Sub
+
+    Private Sub SwapControllers()
+        playerInput.SwapPads()
+        ShowAssignments()
+    End Sub
+
+    Private Sub ShowAssignments()
+        For Each player In {Seat.Parent, Seat.Child}
+            Dim i = CInt(player), slot = playerInput.SlotFor(player), state = playerInput.StatusFor(player)
+            If seatLabels(i) Is Nothing OrElse (slot = shownSlots(i) AndAlso state = shownStates(i)) Then Continue For
+            shownSlots(i) = slot
+            shownStates(i) = state
+            Dim hint As String
+            Select Case state
+                Case LocalPlayerInput.PadStatus.KeyboardOnly : hint = "Solo tastiera"
+                Case LocalPlayerInput.PadStatus.Suspended : hint = $"Pad {slot + 1} · sospeso"
+                Case LocalPlayerInput.PadStatus.Searching : hint = $"Pad {slot + 1} · ricerca"
+                Case LocalPlayerInput.PadStatus.Disconnected : hint = $"Pad {slot + 1} · assente"
+                Case LocalPlayerInput.PadStatus.WaitForNeutral : hint = $"Pad {slot + 1} · rilascia i tasti"
+                Case Else : hint = $"Pad {slot + 1} · pronto"
+            End Select
+            seatLabels(i).Text = If(i = 0, "P1 · GENITORE", "P2 · FIGLIO") & "  /  " & hint & "  /  " & romNames(i)
+            For Each item As ToolStripMenuItem In seatMenus(i).DropDownItems
+                item.Checked = CInt(item.Tag) = slot
+            Next
+        Next
+    End Sub
+
+    Private Sub SetInputPopup(open As Boolean)
+        inputPopup = open
+        UpdateInputGate()
+    End Sub
+
+    Private Sub UpdateInputGate()
+        If playerInput Is Nothing Then Return
+        playerInput.EnableInput(windowActive AndAlso clock.Enabled AndAlso Not inputPopup)
+        ShowAssignments()
     End Sub
 
     Private Shared Function Boot(rom As String, bios As String) As GBACore
@@ -185,6 +275,7 @@ Friend NotInheritable Class LocalLinkForm
         frameDebt = 0
         lastTick = Stopwatch.GetTimestamp()
         clock.Start()
+        UpdateInputGate()
     End Sub
 
     Private Sub StartBufferedAudio()
@@ -199,8 +290,10 @@ Friend NotInheritable Class LocalLinkForm
 
     Private Sub AdvancePair(sender As Object, e As EventArgs)
         Try
-            parentCore.KeyState = CUShort(&H3FF Xor parentKeys)
-            childCore.KeyState = CUShort(&H3FF Xor childKeys)
+            playerInput.Poll(Environment.TickCount64)
+            parentCore.KeyState = playerInput.Pins(Seat.Parent)
+            childCore.KeyState = playerInput.Pins(Seat.Child)
+            ShowAssignments()
             ' Un tick di Windows non dura necessariamente un frame. Non accumulare
             ' secondi di recupero dopo un dialogo, una sospensione o una macchina lenta.
             Dim now = Stopwatch.GetTimestamp()
@@ -222,6 +315,7 @@ Friend NotInheritable Class LocalLinkForm
             End If
         Catch ex As Exception
             clock.Stop()
+            UpdateInputGate()
             CloseSpeaker()
             status.Text = "Sessione interrotta: " & ex.Message
         End Try
@@ -230,6 +324,7 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub TogglePause()
         If clock.Enabled Then
             clock.Stop()
+            UpdateInputGate()
             CloseSpeaker()
             pauseButton.Text = "Riprendi (F8)"
             status.Text = $"In pausa    ·    Scambi completati: {cable.CompletedTransfers:N0}"
@@ -242,6 +337,7 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub ChooseCheckpoint(save As Boolean)
         Dim wasRunning = clock.Enabled
         clock.Stop() ' Anche i timer WinForms possono scattare nel loop di un dialogo modale.
+        UpdateInputGate()
         CloseSpeaker()
         Try
             Using picker As FileDialog = If(save, DirectCast(New SaveFileDialog With {.OverwritePrompt = True}, FileDialog),
@@ -268,18 +364,18 @@ Friend NotInheritable Class LocalLinkForm
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "Salvataggio multiplayer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         Finally
-            ' Le pressioni fisiche durante il dialogo non vanno consegnate ai giochi.
-            parentKeys = 0
-            childKeys = 0
+            ' I pad attenderanno il neutro; la fotografia del gioco non cambia i posti host.
             If wasRunning Then StartSessionClock()
         End Try
     End Sub
 
     Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
-        If keyData = Keys.F5 OrElse keyData = Keys.F6 OrElse keyData = Keys.F8 OrElse keyData = Keys.F9 Then
+        If keyData >= Keys.F5 AndAlso keyData <= Keys.F9 Then
             If (msg.LParam.ToInt64() And &H40000000L) = 0 Then
                 If keyData = Keys.F6 Then
                     SetListener(CType((CInt(listener) + 1) Mod 4, LocalLinkAudio.Source))
+                ElseIf keyData = Keys.F7 Then
+                    SwapControllers()
                 ElseIf keyData = Keys.F8 Then
                     TogglePause()
                 Else
@@ -308,9 +404,9 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub SetKey(e As KeyEventArgs, down As Boolean)
         Dim mask As Integer
         If ParentMap.TryGetValue(e.KeyCode, mask) Then
-            parentKeys = If(down, parentKeys Or mask, parentKeys And Not mask)
+            playerInput.KeyChange(Seat.Parent, CUShort(mask), down)
         ElseIf ChildMap.TryGetValue(e.KeyCode, mask) Then
-            childKeys = If(down, childKeys Or mask, childKeys And Not mask)
+            playerInput.KeyChange(Seat.Child, CUShort(mask), down)
         Else
             Return
         End If
@@ -327,9 +423,25 @@ Friend NotInheritable Class LocalLinkForm
         SetKey(e, False)
     End Sub
 
+    Protected Overrides Function ProcessKeyEventArgs(ByRef msg As Message) As Boolean
+        ' I tasti di gioco sono livelli. Un autorepeat dopo una finestra modale
+        ' non equivale a una nuova pressione fisica.
+        If msg.Msg = &H100 AndAlso (msg.LParam.ToInt64() And &H40000000L) <> 0 Then
+            Dim key = CType(msg.WParam.ToInt32(), Keys)
+            If ParentMap.ContainsKey(key) OrElse ChildMap.ContainsKey(key) Then Return True
+        End If
+        Return MyBase.ProcessKeyEventArgs(msg)
+    End Function
+
+    Protected Overrides Sub OnActivated(e As EventArgs)
+        MyBase.OnActivated(e)
+        windowActive = True
+        UpdateInputGate()
+    End Sub
+
     Protected Overrides Sub OnDeactivate(e As EventArgs)
-        parentKeys = 0
-        childKeys = 0
+        windowActive = False
+        UpdateInputGate()
         MyBase.OnDeactivate(e)
     End Sub
 

@@ -52,6 +52,12 @@ The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-Hel
 
 Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
 
+### Play with two controllers
+
+In the [Link Gamepads preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-gamepads-preview), open **Controller** in the two-player window. P1 starts on **Pad 1** and P2 on **Pad 2**. Choose any of the four Windows XInput slots or **Solo tastiera** for either player; **F7** swaps the pads, not the cartridges or keyboard controls. The menu shows which slots Windows currently detects. After plugging in, swapping or returning to the window, release the buttons and centre the left stick once.
+
+The D-pad or left stick moves the player; A maps to A, B or X to B, Back/Start to Select/Start and LB/RB to L/R. The separate P1 and P2 keys remain available on the same keyboard, even if no controller is connected. [Guest-screen tests, device status and limits](docs/test-results.md#two-controllers-in-local-multiplayer).
+
 ### Listen to either player or both
 
 The [Link Duet Windows preview](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-audio-preview) adds stereo to the two-player window. Choose **Audio** or press **F6** for both games, P1 alone, P2 alone or mute. The mix keeps each game's own left/right channels; a sleeping GBA doesn't silence the one still playing. Pausing or loading a checkpoint also resets the Windows playback queue.

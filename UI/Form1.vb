@@ -28,37 +28,11 @@ Public Class Form1
     Private nextGamepadPoll As Long
     Private _fastForwardPressed As Integer = 0
 
-    <StructLayout(LayoutKind.Sequential)>
-    Private Structure XINPUT_GAMEPAD
-        Public wButtons As UShort
-        Public bLeftTrigger As Byte
-        Public bRightTrigger As Byte
-        Public sThumbLX As Short
-        Public sThumbLY As Short
-        Public sThumbRX As Short
-        Public sThumbRY As Short
-    End Structure
-
-    <StructLayout(LayoutKind.Sequential)>
-    Private Structure XINPUT_STATE
-        Public dwPacketNumber As UInteger
-        Public Gamepad As XINPUT_GAMEPAD
-    End Structure
-
-    <DllImport("xinput1_4.dll", CallingConvention:=CallingConvention.StdCall)>
-    Private Shared Function XInputGetState(dwUserIndex As UInteger, ByRef pState As XINPUT_STATE) As Integer
-    End Function
-
-    <DllImport("xinput1_3.dll", CallingConvention:=CallingConvention.StdCall, EntryPoint:="XInputGetState")>
-    Private Shared Function XInputGetState_1_3(dwUserIndex As UInteger, ByRef pState As XINPUT_STATE) As Integer
-    End Function
+    Private ReadOnly gamepads As New WindowsGamepads()
 
     <DllImport("user32.dll")>
     Private Shared Function GetAsyncKeyState(vKey As Integer) As Short
     End Function
-
-    Private XInputAvailable As Boolean = True
-    Private UseXInput13 As Boolean = False
 
     Private Shared Function WindowIcon(name As String) As System.Drawing.Icon
         Using stream = GetType(Form1).Assembly.GetManifestResourceStream("WindowIcons." & name & ".ico")
@@ -67,19 +41,6 @@ Public Class Form1
     End Function
 
     Public Sub New()
-        Try
-            Dim testState As New XINPUT_STATE()
-            XInputGetState(0, testState)
-        Catch ex As Exception
-            Try
-                Dim testState As New XINPUT_STATE()
-                XInputGetState_1_3(0, testState)
-                UseXInput13 = True
-            Catch ex2 As Exception
-                XInputAvailable = False
-            End Try
-        End Try
-
         InitializeComponent()
         Dim pairItem As New ToolStripMenuItem("Multiplayer locale (2 GBA)…")
         AddHandler pairItem.Click, AddressOf ChooseLocalLink
@@ -386,36 +347,12 @@ Public Class Form1
     Private Sub PollGamepad(Optional force As Boolean = False)
         Dim now = Stopwatch.GetTimestamp()
         If Not force AndAlso now < nextGamepadPoll Then Return
-        Dim connected As Boolean = False
-        Dim gpState As UShort = 1023
-        If XInputAvailable AndAlso Threading.Volatile.Read(IsAppActive) Then
-            Dim xs As New XINPUT_STATE()
-            Dim res As Integer
-            If UseXInput13 Then
-                res = XInputGetState_1_3(0, xs)
-            Else
-                res = XInputGetState(0, xs)
-            End If
-
-            connected = res = 0
-            If connected Then
-                Dim btns = xs.Gamepad.wButtons
-                If (btns And &H1000) <> 0 Then gpState = gpState And Not 1US ' A
-                If (btns And &H2000) <> 0 OrElse (btns And &H4000) <> 0 Then gpState = gpState And Not 2US ' B / X
-                If (btns And &H20) <> 0 Then gpState = gpState And Not 4US ' Select
-                If (btns And &H10) <> 0 Then gpState = gpState And Not 8US ' Start
-                If (btns And &H8) <> 0 OrElse xs.Gamepad.sThumbLX > 16000 Then gpState = gpState And Not 16US ' Right
-                If (btns And &H4) <> 0 OrElse xs.Gamepad.sThumbLX < -16000 Then gpState = gpState And Not 32US ' Left
-                If (btns And &H1) <> 0 OrElse xs.Gamepad.sThumbLY > 16000 Then gpState = gpState And Not 64US ' Up
-                If (btns And &H2) <> 0 OrElse xs.Gamepad.sThumbLY < -16000 Then gpState = gpState And Not 128US ' Down
-                If (btns And &H200) <> 0 Then gpState = gpState And Not 256US ' R
-                If (btns And &H100) <> 0 Then gpState = gpState And Not 512US ' L
-            End If
-        End If
-        inputTimeline.SetGamepad(gpState)
+        Dim sample As GamepadSample
+        If Threading.Volatile.Read(IsAppActive) Then sample = gamepads.Read(0)
+        inputTimeline.SetGamepad(CUShort(&H3FFUS Xor sample.PressedKeys()))
         ' Campionamento del controller anche durante l'attesa del frame: non
         ' assegnare sistematicamente a VBlank il momento del pulsante.
-        nextGamepadPoll = now + Math.Max(1L, Stopwatch.Frequency \ If(connected, 250, 4))
+        nextGamepadPoll = now + Math.Max(1L, Stopwatch.Frequency \ If(sample.Connected, 250, 4))
     End Sub
 
     Private Sub EmulationLoop()

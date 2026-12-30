@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -19,6 +19,7 @@ if ($AllCurrent) {
     $IncludeMultiplayer = $true
     $IncludeMultiplayerState = $true
     $IncludeLinkAudio = $true
+    $IncludeGamepads = $true
 }
 if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -154,9 +155,19 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
-    if ($IncludeMultiplayer) {
+    if ($IncludeMultiplayer -or $IncludeGamepads) {
         Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba' `
             'LinkCable_basic.gba' '5bf4d103898ac37105787973aaea4e2b5a62973875bcd0edba4658785cd5525b'
+    }
+    if ($IncludeGamepads) {
+        Invoke-Check -Arguments @('--link-gamepads', $scratch) -RequiredLines @(
+            'Gamepad decoding: 65536/65536 button masks; 81/81 stick positions',
+            'Gamepad seats: exclusive slots, reconnect retry, neutral gate, keyboard merge and focus PASS',
+            'Gamepad link ROM: 15/15 paired guest screens; host assignments survive checkpoint',
+            'Gamepad STOP: split shoulders do not wake; each fresh same-seat chord wakes only its GBA'
+        )
+    }
+    if ($IncludeMultiplayer) {
         Get-VerifiedInput 'https://github.com/mgba-emu/mgba/files/13896875/LinkRawCable_demo.zip' `
             'raw-link.zip' '3a81aae52102a76f2dbad5a0738a10d0f418972de10f598088ec670d190312cf'
         Expand-Rom 'raw-link.zip' 'LinkRawCable_demo.gba' 'LinkRawCable_demo.gba' 57064
@@ -255,6 +266,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeGamepads) {
+            'Two XInput seats: **15/15** guest-screen checks with synthetic pad samples, all digital masks, stick boundaries, and independent STOP wake.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeLinkAudio) {
