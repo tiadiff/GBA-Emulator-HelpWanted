@@ -6,6 +6,8 @@ Friend NotInheritable Class GbaScreen
     Inherits Control
     Private ReadOnly bitmap As New Bitmap(240, 160, PixelFormat.Format32bppArgb)
 
+    Public Property IntegerScale As Boolean = True
+
     Public Sub New()
         Me.Dock = DockStyle.Fill
         Me.DoubleBuffered = True
@@ -29,7 +31,7 @@ Friend NotInheritable Class GbaScreen
     Protected Overrides Sub OnPaint(e As PaintEventArgs)
         MyBase.OnPaint(e)
         Dim scale = Math.Min(ClientSize.Width / bitmap.Width, ClientSize.Height / bitmap.Height)
-        If scale >= 1 Then scale = Math.Floor(scale)
+        If IntegerScale AndAlso scale >= 1 Then scale = Math.Floor(scale)
         Dim w = CInt(bitmap.Width * scale), h = CInt(bitmap.Height * scale)
         If w < 1 OrElse h < 1 Then Return
         Dim dest As New Rectangle((ClientSize.Width - w) \ 2, (ClientSize.Height - h) \ 2, w, h)

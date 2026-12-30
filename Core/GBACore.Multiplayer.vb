@@ -23,7 +23,7 @@ Partial Public Class GBACore
 
     Private Sub SerialModeChanged(wasMulti As Boolean)
         If wasMulti = InMultiplayer() Then Return
-        If wasMulti AndAlso multiWire IsNot Nothing AndAlso multiWire.Kind = LocalCableKind.Multiplayer Then multiWire.CancelTransfer()
+        If wasMulti AndAlso multiWire IsNot Nothing AndAlso multiWire.Kind = LocalCableKind.Multiplayer Then multiWire.EndpointLeft(Me)
         multiDue = Long.MaxValue
         ' Fuori da MULTI il nuovo SIOCNT appartiene a un altro modo.
         If InMultiplayer() Then
@@ -40,7 +40,7 @@ Partial Public Class GBACore
         If Not InMultiplayer() Then Return value
         value = value And &H7FF3US ' SI/SD sono ingressi, non latch di scrittura.
         If multiWire Is Nothing OrElse Not multiWire.IsParent(Me) Then value = value Or 4US
-        If multiWire IsNot Nothing AndAlso multiWire.Ready Then value = value Or 8US
+        If multiWire IsNot Nothing AndAlso multiWire.Kind = LocalCableKind.Multiplayer AndAlso multiWire.Ready Then value = value Or 8US
         Return value
     End Function
 
@@ -90,31 +90,29 @@ Partial Public Class GBACore
     Partial Public NotInheritable Class MultiplayerCable
         Implements IDisposable
         Private parentCore As GBACore, childCore As GBACore
-        Private parentOffset, childOffset, target As Long
-        Private active, withChild, parentDone, childDone As Boolean
-        Private firstWord, secondWord As UShort
+        Private target As Long
         Private exchanges As Long
         Private monitor As LocalLinkAudio
         Private inAdvance As Boolean
-        ' Durate di riferimento mGBA per uno/due partecipanti, in clock ARM.
-        ' Includono framing e timeout; non sono nuove misure su console fisica.
-        Private Shared ReadOnly AloneClocks As Integer() = {31976, 8378, 5750, 3140}
-        Private Shared ReadOnly PairClocks As Integer() = {63427, 16241, 10998, 5755}
-
-        Private Sub New(a As GBACore, b As GBACore, kind As LocalCableKind)
+        Private Sub New(nodes As GBACore(), kind As LocalCableKind)
             Me.Kind = kind
-            If kind = LocalCableKind.Uart Then
-                For Each c In {a, b}
+            members = nodes
+            offsets = New Long(nodes.Length - 1) {}
+            parentCore = members(0)
+            childCore = members(1)
+            For id = 0 To members.Length - 1
+                Dim c = members(id)
+                offsets(id) = -c.TotalCycles
+                If kind = LocalCableKind.Uart Then
                     c.uart = New UartPort()
                     If c.InUartMode() Then c.StoreSio(&H128, CUShort(c.ReadIO16(&H128) And &H7F8FUS))
-                Next
-            End If
-            parentCore = a
-            childCore = b
-            parentOffset = -a.TotalCycles
-            childOffset = -b.TotalCycles
-            a.multiWire = Me
-            b.multiWire = Me
+                ElseIf kind = LocalCableKind.NormalSerial Then
+                    If c.InNormalMode() Then c.StoreSio(&H128, CUShort(c.ReadIO16(&H128) And &H5F0BUS))
+                ElseIf id = 0 AndAlso c.InMultiplayer() Then
+                    c.IO(&H128) = c.IO(&H128) And CByte(&H0F)
+                End If
+                c.multiWire = Me
+            Next
         End Sub
 
         Public Shared Function Connect(parent As GBACore, child As GBACore) As MultiplayerCable
@@ -122,23 +120,20 @@ Partial Public Class GBACore
         End Function
 
         Private Shared Function Attach(parent As GBACore, child As GBACore, kind As LocalCableKind) As MultiplayerCable
-            ArgumentNullException.ThrowIfNull(parent)
-            ArgumentNullException.ThrowIfNull(child)
-            If parent Is child Then Throw New ArgumentException("Servono due core distinti.")
-            For Each machine In {parent, child}
-                If machine.gpioWire IsNot Nothing OrElse machine.multiWire IsNot Nothing OrElse machine.joyHost IsNot Nothing Then
+            Return Attach({parent, child}, kind)
+        End Function
+
+        Private Shared Function Attach(nodes As GBACore(), kind As LocalCableKind) As MultiplayerCable
+            ' Controllare tutti i posti prima di toccare un singolo core.
+            For i = 0 To nodes.Length - 1
+                Dim c = nodes(i)
+                ArgumentNullException.ThrowIfNull(c)
+                If Array.IndexOf(nodes, c) <> i Then Throw New ArgumentException("Servono GBA distinti.")
+                If c.gpioWire IsNot Nothing OrElse c.multiWire IsNot Nothing OrElse c.joyHost IsNot Nothing Then
                     Throw New InvalidOperationException("Porta link già occupata.")
                 End If
             Next
-            ' Un vecchio start su un'unità prima scollegata non deve bloccare il genitore.
-            If kind = LocalCableKind.NormalSerial Then
-                For Each endpoint In {parent, child}
-                    If endpoint.InNormalMode() Then endpoint.StoreSio(&H128, CUShort(endpoint.ReadIO16(&H128) And &H5F0BUS))
-                Next
-            ElseIf kind = LocalCableKind.Multiplayer AndAlso parent.InMultiplayer() Then
-                parent.IO(&H128) = parent.IO(&H128) And CByte(&H0F)
-            End If
-            Return New MultiplayerCable(parent, child, kind)
+            Return New MultiplayerCable(nodes, kind)
         End Function
 
         Friend Function IsParent(endpoint As GBACore) As Boolean
@@ -153,13 +148,13 @@ Partial Public Class GBACore
                     Return parentCore.InNormalMode() AndAlso childCore.InNormalMode() AndAlso
                            ((parentCore.IO(&H128) Xor childCore.IO(&H128)) And 1) <> 0
                 End If
-                Return parentCore.InMultiplayer() AndAlso childCore.InMultiplayer()
+                Return AvailablePrefix() = members.Length
             End Get
         End Property
 
         Friend ReadOnly Property TransferActive As Boolean
             Get
-                Return active
+                Return participants <> 0
             End Get
         End Property
 
@@ -168,58 +163,6 @@ Partial Public Class GBACore
                 Return exchanges
             End Get
         End Property
-
-        Private Shared Sub Arm(c As GBACore, deadline As Long)
-            c.ClearMultiWords()
-            c.IO(&H128) = (c.IO(&H128) And CByte(&H33)) Or CByte(&H80)
-            c.multiDue = Math.Max(c.masterClock + 1, deadline)
-        End Sub
-
-        Friend Sub StartTransfer()
-            If active OrElse parentCore.IsStopped Then Return
-            active = True
-            withChild = Ready
-            parentDone = False
-            childDone = Not withChild
-            firstWord = parentCore.ReadIO16(&H12A)
-            secondWord = If(withChild, childCore.ReadIO16(&H12A), &HFFFFUS)
-            Dim rate = CInt(parentCore.IO(&H128) And 3)
-            Dim clocks = If(withChild, PairClocks(rate), AloneClocks(rate))
-            Dim finish = parentCore.masterClock + parentOffset + clocks
-            Arm(parentCore, finish - parentOffset)
-            If withChild Then Arm(childCore, finish - childOffset)
-        End Sub
-
-        Friend Sub Reached(endpoint As GBACore)
-            endpoint.multiDue = Long.MaxValue
-            If Not active Then Return
-            If endpoint Is parentCore Then parentDone = True Else childDone = True
-            If Not parentDone OrElse Not childDone Then Return
-            active = False
-            Finish(parentCore, 0)
-            If withChild Then Finish(childCore, 1)
-            exchanges += 1
-        End Sub
-
-        Private Sub Finish(c As GBACore, id As Integer)
-            c.StoreSio(&H120, firstWord)
-            c.StoreSio(&H122, secondWord)
-            c.StoreSio(&H124, &HFFFFUS)
-            c.StoreSio(&H126, &HFFFFUS)
-            c.IO(&H128) = (c.IO(&H128) And CByte(&H03)) Or CByte(id << 4)
-            If (c.IO(&H129) And &H40) <> 0 Then c.RequestInterrupt(&H80, c.masterClock)
-        End Sub
-
-        Friend Sub CancelTransfer()
-            If parentCore Is Nothing Then Return
-            For Each c In {parentCore, childCore}
-                c.multiDue = Long.MaxValue
-                If c.InMultiplayer() AndAlso (c.IO(&H128) And &H80) <> 0 Then
-                    c.IO(&H128) = (c.IO(&H128) And CByte(&H3F)) Or CByte(&H40)
-                End If
-            Next
-            active = False
-        End Sub
 
         ' Tempo comune conservato tra chiamate. Un'istruzione o un DMA restano
         ' indivisibili; durante HALT i salti sono brevi e rispettano il termine
@@ -243,10 +186,11 @@ Partial Public Class GBACore
 
         Private Function AdvancePair(clocks As Integer, draw As Boolean) As Integer
             If clocks < 0 OrElse clocks > 280896 Then Throw New ArgumentOutOfRangeException(NameOf(clocks))
+            If members.Length > 2 Then Return AdvanceGroup(clocks, draw)
             target += clocks
             Dim frames As Integer = 0
             While True
-                Dim a = parentCore.masterClock + parentOffset, b = childCore.masterClock + childOffset
+                Dim a = parentCore.masterClock + offsets(0), b = childCore.masterClock + offsets(1)
                 Dim common = Math.Min(a, b)
                 Dim due = If(Kind = LocalCableKind.Uart, UartDeadline(), normalNext)
                 If due <> Long.MaxValue AndAlso due <= Math.Min(common, target) Then
@@ -263,7 +207,7 @@ Partial Public Class GBACore
                 If Not c.IsRunning OrElse c.DebuggerPaused Then Throw New InvalidOperationException("Un endpoint non è in esecuzione.")
                 Dim remaining = CInt(Math.Min(target, due) - common)
                 If c.IsStopped AndAlso Not c.StopWakePending Then
-                    If left Then parentOffset += remaining Else childOffset += remaining
+                    offsets(If(left, 0, 1)) += remaining
                 ElseIf c.StepCycle(True, Math.Min(64, remaining)) Then
                     frames = frames Or If(left, 1, 2)
                     If draw Then c.RenderFrame()
@@ -287,8 +231,10 @@ Partial Public Class GBACore
             Else
                 CancelTransfer()
             End If
-            parentCore.multiWire = Nothing
-            childCore.multiWire = Nothing
+            For Each c In members
+                c.multiWire = Nothing
+            Next
+            Array.Clear(members)
             parentCore = Nothing
             childCore = Nothing
         End Sub

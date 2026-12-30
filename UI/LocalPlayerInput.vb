@@ -4,6 +4,8 @@ Public NotInheritable Class LocalPlayerInput
     Public Enum Seat
         Parent
         Child
+        Third
+        Fourth
     End Enum
 
     Public Enum PadStatus
@@ -40,16 +42,22 @@ Public NotInheritable Class LocalPlayerInput
     End Class
 
     Private ReadOnly reader As IGamepadReader
-    Private ReadOnly ports As Port() = {New Port(0), New Port(1)}
+    Private ReadOnly ports As Port()
     Private accepting As Boolean
 
     Public Sub New(reader As IGamepadReader)
+        Me.New(reader, 2)
+    End Sub
+
+    Public Sub New(reader As IGamepadReader, count As Integer)
         ArgumentNullException.ThrowIfNull(reader)
+        If count < 2 OrElse count > 4 Then Throw New ArgumentOutOfRangeException(NameOf(count))
         Me.reader = reader
+        ports = Enumerable.Range(0, count).Select(Function(i) New Port(i)).ToArray()
     End Sub
 
     Private Function IndexOf(player As Seat) As Integer
-        If player <> Seat.Parent AndAlso player <> Seat.Child Then Throw New ArgumentOutOfRangeException(NameOf(player))
+        If CInt(player) < 0 OrElse CInt(player) >= ports.Length Then Throw New ArgumentOutOfRangeException(NameOf(player))
         Return CInt(player)
     End Function
 
@@ -78,12 +86,16 @@ Public NotInheritable Class LocalPlayerInput
 
     Public Sub Assign(player As Seat, slot As Integer)
         If slot < NoPad OrElse slot > 3 Then Throw New ArgumentOutOfRangeException(NameOf(slot))
-        Dim i = IndexOf(player), target = ports(i), other = ports(1 - i)
+        Dim target = ports(IndexOf(player))
         If target.Slot = slot Then Return
-        ' Uno slot già assegnato passa di mano: l'altro giocatore riceve quello vecchio.
-        If slot <> NoPad AndAlso other.Slot = slot Then
-            other.Slot = target.Slot
-            other.ForgetPad()
+        ' Scambiare soltanto i due posti coinvolti; non rilasciare i pad degli altri.
+        If slot <> NoPad Then
+            For Each other In ports
+                If other.Slot <> slot Then Continue For
+                other.Slot = target.Slot
+                other.ForgetPad()
+                Exit For
+            Next
         End If
         target.Slot = slot
         target.ForgetPad()
@@ -94,8 +106,17 @@ Public NotInheritable Class LocalPlayerInput
         If first = second Then Return
         ports(0).Slot = second
         ports(1).Slot = first
-        For Each p In ports
-            p.ForgetPad()
+        ports(0).ForgetPad()
+        ports(1).ForgetPad()
+    End Sub
+
+    Public Sub RotatePads()
+        Dim initial = ports(0).Slot
+        For i = 0 To ports.Length - 1
+            Dim slot = If(i + 1 < ports.Length, ports(i + 1).Slot, initial)
+            If ports(i).Slot = slot Then Continue For
+            ports(i).Slot = slot
+            ports(i).ForgetPad()
         Next
     End Sub
 

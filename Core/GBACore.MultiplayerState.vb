@@ -12,14 +12,14 @@ Partial Public Class GBACore
         ' Due slot ordinari, i due ultimi frame e un piccolo header a lunghezza fissa.
         Private Const MaxPairBytes As Integer = 2 * (MaxSlotBytes + FrameBytes) + 256
         Private Const NoDeadline As Long = -1
-        Private Enum Participants As Byte
+        Private Enum PairParticipants As Byte
             Idle = 0
             ParentOnly = 1
             Both = 2
         End Enum
 
         Private Structure WireState
-            Public Phase As Participants
+            Public Phase As PairParticipants
             Public Count, LeadA, LeadB, WaitA, WaitB As Long
             Public WordA, WordB As UShort
         End Structure
@@ -30,10 +30,10 @@ Partial Public Class GBACore
 
         Private Function Snapshot() As WireState
             Return New WireState With {
-                .Count = exchanges, .Phase = If(Not active, Participants.Idle, If(withChild, Participants.Both, Participants.ParentOnly)),
-                .LeadA = (parentCore.masterClock + parentOffset) - target, .LeadB = (childCore.masterClock + childOffset) - target,
+                .Count = exchanges, .Phase = CType(participants, PairParticipants),
+                .LeadA = (parentCore.masterClock + offsets(0)) - target, .LeadB = (childCore.masterClock + offsets(1)) - target,
                 .WaitA = Remaining(parentCore), .WaitB = Remaining(childCore),
-                .WordA = If(active, firstWord, 0US), .WordB = If(active, secondWord, 0US)
+                .WordA = If(participants <> 0, packet(0), 0US), .WordB = If(participants <> 0, packet(1), 0US)
             }
         End Function
 
@@ -48,23 +48,23 @@ Partial Public Class GBACore
                 ok = ok AndAlso lead >= 0 AndAlso lead <= Integer.MaxValue
             Next
             For Each wait In {s.WaitA, s.WaitB}
-                ok = ok AndAlso (wait = NoDeadline OrElse (wait > 0 AndAlso wait <= CLng(Integer.MaxValue) + PairClocks(0)))
+                ok = ok AndAlso (wait = NoDeadline OrElse (wait > 0 AndAlso wait <= CLng(Integer.MaxValue) + PacketClocks(0, 1)))
             Next
             Select Case s.Phase
-                Case Participants.Idle
+                Case PairParticipants.Idle
                     ' Un figlio armato può essere busy senza che esista alcuna scadenza.
                     ok = ok AndAlso (nonMultiplayer OrElse Not parentBusy) AndAlso s.WaitA = NoDeadline AndAlso s.WaitB = NoDeadline AndAlso
                          s.WordA = 0 AndAlso s.WordB = 0
-                Case Participants.ParentOnly
+                Case PairParticipants.ParentOnly
                     ok = ok AndAlso parentBusy AndAlso Not a.IsStopped AndAlso s.WaitA > 0 AndAlso
                          s.WaitB = NoDeadline AndAlso s.WordB = &HFFFFUS
-                Case Participants.Both
+                Case PairParticipants.Both
                     ok = ok AndAlso parentBusy AndAlso childBusy AndAlso Not a.IsStopped AndAlso Not b.IsStopped AndAlso
                          (s.WaitA > 0 OrElse s.WaitB > 0)
                 Case Else
                     ok = False
             End Select
-            If nonMultiplayer AndAlso s.Phase <> Participants.Idle Then ok = False
+            If nonMultiplayer AndAlso s.Phase <> PairParticipants.Idle Then ok = False
             If Not ok Then Throw New InvalidDataException("Stato del cavo incompatibile con i due GBA.")
         End Sub
 
@@ -151,7 +151,7 @@ Partial Public Class GBACore
 
         Private Shared Function ReadWire(reader As BinaryReader) As WireState
             Return New WireState With {
-                .Phase = CType(reader.ReadByte(), Participants), .Count = reader.ReadInt64(),
+                .Phase = CType(reader.ReadByte(), PairParticipants), .Count = reader.ReadInt64(),
                 .LeadA = reader.ReadInt64(), .LeadB = reader.ReadInt64(),
                 .WaitA = reader.ReadInt64(), .WaitB = reader.ReadInt64(),
                 .WordA = reader.ReadUInt16(), .WordB = reader.ReadUInt16()
@@ -186,6 +186,7 @@ Partial Public Class GBACore
         ' Chiamare fra due Advance, sul thread che possiede la coppia.
         Public Sub SavePairState(path As String)
             CheckBoundary()
+            If members.Length <> 2 Then Throw New InvalidOperationException("Usare il salvataggio di gruppo per questi giocatori.")
             If Not String.Equals(System.IO.Path.GetExtension(path), ".gbalink", StringComparison.OrdinalIgnoreCase) Then
                 Throw New ArgumentException("Usare un file di coppia con estensione .gbalink.", NameOf(path))
             End If
@@ -221,6 +222,7 @@ Partial Public Class GBACore
 
         Public Sub LoadPairState(path As String)
             CheckBoundary()
+            If members.Length <> 2 Then Throw New InvalidOperationException("Usare il salvataggio di gruppo per questi giocatori.")
             Dim data = ReadBounded(path, MaxPairBytes)
             Dim size = data.Length - DigestSize
             If size < PairMagic.Length + 4 OrElse Not data.Take(PairMagic.Length).SequenceEqual(PairMagic) Then
@@ -261,16 +263,15 @@ Partial Public Class GBACore
                 ' Rioriginare il calendario comune mantiene gli anticipi delle istruzioni
                 ' indivisibili e il disaccoppiamento di un core fermo in STOP.
                 target = 0
-                parentOffset = wire.LeadA - parentCore.masterClock
-                childOffset = wire.LeadB - childCore.masterClock
+                offsets(0) = wire.LeadA - parentCore.masterClock
+                offsets(1) = wire.LeadB - childCore.masterClock
                 parentCore.multiDue = If(wire.WaitA = NoDeadline, Long.MaxValue, parentCore.masterClock + wire.WaitA)
                 childCore.multiDue = If(wire.WaitB = NoDeadline, Long.MaxValue, childCore.masterClock + wire.WaitB)
-                active = wire.Phase <> Participants.Idle
-                withChild = wire.Phase = Participants.Both
-                parentDone = wire.WaitA = NoDeadline
-                childDone = wire.WaitB = NoDeadline
-                firstWord = wire.WordA
-                secondWord = wire.WordB
+                participants = CInt(wire.Phase)
+                outstanding = If(wire.WaitA > 0, 1, 0) Or If(wire.WaitB > 0, 2, 0)
+                Array.Fill(packet, &HFFFFUS)
+                packet(0) = wire.WordA
+                packet(1) = wire.WordB
                 exchanges = wire.Count
                 If IsNormalCable Then RestoreNormal(serial)
                 If Kind = LocalCableKind.Uart Then

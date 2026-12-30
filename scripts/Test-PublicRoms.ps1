@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -23,8 +23,9 @@ if ($AllCurrent) {
     $IncludeNormalSerial = $true
     $IncludeUart = $true
     $IncludeJoyBus = $true
+    $IncludeGroupLink = $true
 }
-if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
+if ($IncludeMultiplayerState -or $IncludeGroupLink) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -212,6 +213,22 @@ try {
             'Multiplayer basic: 4/4 paired guest screens',
             'Multiplayer raw: 2/2 child-first guest transfers'
         )
+        if ($IncludeGroupLink) {
+            Invoke-Check -Arguments @('--multiplayer-group', $scratch) -RequiredLines @(
+                'Group packet timing: 16/16 rate/participant combinations; no skipped seats, independent IRQs and clean restart',
+                'Group checkpoints: 5/5 phases byte-identical, including split deadlines and a stopped middle seat',
+                'Group input: four independent slots, held swap, keyboard-only and unplug PASS (synthetic samples)',
+                'Group stereo: 11/11 routes, independent PCM references and silent stale readers',
+                'Group Basic (3 players): 12/12 guest screens, player IDs and peer inputs',
+                'Group Raw (3 players, polling): 3/3 guest replies; children waited for P1',
+                'Group Raw (3 players, IRQ): 3/3 guest replies; children waited for P1',
+                'Group Basic (4 players): 16/16 guest screens, player IDs and peer inputs',
+                'Group Raw (4 players, polling): 4/4 guest replies; children waited for P1',
+                'Group Raw (4 players, IRQ): 4/4 guest replies; children waited for P1',
+                'Group guest replay: 18/18 four-screen frames, clocks, registers, PCM and final group file identical',
+                'Group state guards: damaged data, wrong count, wrong P4 ROM, duplicate ports and partial saves rejected'
+            )
+        }
         if ($IncludeMultiplayerState) {
             Invoke-Check -Arguments @('--multiplayer-state', $scratch) -RequiredLines @(
                 'Pair state timing: 5/5 phases; both endpoint states, retained frames and cable identical',
@@ -321,6 +338,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeLinkAudio) {
             'Link audio: **4/4** stereo routes, silent stale readers, STOP/wake and sample-identical rewind; Link Duet tones checked from PCM.' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeGroupLink) {
+            'Three/four-player cable: **28/28** Basic guest screens, polling and IRQ on every Raw seat, **16/16** rate/count cases, group replay and **11/11** stereo routes.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeMultiplayerState) {

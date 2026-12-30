@@ -228,6 +228,55 @@ internal static class LinkAudioChecks
         return recording ? [.. standard, .. change, .. high, .. swap, .. reply] : [];
     }
 
+    // Use four distinct, asymmetric stereo sources. The reference is the ordinary
+    // PCM stream of each APU, not another call to the presentation mixer.
+    internal static void GroupRouting(string scratch)
+    {
+        Source[] solos = [Source.Parent, Source.Child, Source.Third, Source.Fourth];
+        ushort[] routes = [0x2271, 0x2227, 0x2077, 0x0277];
+        ushort[] pitches = [0x0600, 0x072C, 0x069A, 0x0780];
+        int passes = 0;
+        foreach (int count in new[] { 3, 4 })
+        {
+            var cores = Enumerable.Range(0, count).Select(i => Tone(routes[i], pitches[i], (ushort)(0x0200 | i << 14))).ToArray();
+            using var wire = Cable.ConnectGroup(cores);
+            using var monitor = wire.OpenAudioMonitor();
+            string slot = Path.Combine(scratch, $"audio-{count}.gbagroup");
+            wire.SaveGroupState(slot);
+            IWaveProvider? old = null;
+            foreach (var route in new[] { Source.Both }.Concat(solos.Take(count)).Append(Source.Muted))
+            {
+                wire.LoadGroupState(slot);
+                var reader = monitor.BeginOutput(route, 0.75f);
+                for (int f = 0; f < 8; f++) wire.Advance(Frame);
+                int frames = ExpectedFrames(8 * Frame);
+                int queued = monitor.QueuedBytes;
+                Require(queued == (route == Source.Muted ? 0 : frames * 4), "Group monitor count");
+                if (old != null) Require(Quiet(Read(old, 97)) && monitor.QueuedBytes == queued, "Old reader consumed group audio after rewind");
+                byte[] output = Read(reader, frames * 4);
+                byte[][] reference = cores.Select(c => Read(c.APU.WaveProvider, c.APU.WaveProvider.BufferedBytes)).ToArray();
+                int samples = Math.Min(output.Length, reference.Min(r => r.Length)) / 2;
+                Require(samples >= 11000 && reference.All(r => !Quiet(r)), "Missing GBA sound reference");
+                for (int i = 0; i < samples; i++)
+                {
+                    int expected = 0;
+                    if (route == Source.Both)
+                    {
+                        foreach (var channel in reference) expected += Sample(channel, i);
+                        expected /= count;
+                    }
+                    else if (route != Source.Muted) expected = Sample(reference[Array.IndexOf(solos, route)], i);
+                    Require(Sample(output, i) == (int)MathF.Round(expected * 0.75f),
+                            $"Group stereo mismatch on {route}, {count} endpoints, sample {i}");
+                }
+                passes++;
+                old = reader;
+            }
+        }
+        Require(passes == 11, "Incomplete group stereo matrix");
+        Console.WriteLine("Group stereo: 11/11 routes, independent PCM references and silent stale readers");
+    }
+
     internal static int Run(string[] args)
     {
         string? scratch = null;

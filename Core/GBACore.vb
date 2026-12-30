@@ -188,7 +188,7 @@ Partial Public Class GBACore
             ElseIf multiWire.IsNormalCable Then
                 multiWire.AbortNormal(Me)
             Else
-                multiWire.CancelTransfer()
+                multiWire.EndpointLeft(Me)
             End If
         End If
     End Sub

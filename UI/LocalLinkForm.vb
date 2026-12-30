@@ -2,12 +2,11 @@ Imports System.Diagnostics
 Imports Seat = WinFormsApp1.LocalPlayerInput.Seat
 Imports NAudio.Wave
 
-' Entrambi i core, i due ingressi e il cavo vivono sullo stesso thread UI.
-' I checkpoint espliciti contengono entrambi i GBA. Nessun accesso ai salvataggi batteria.
+' Core, ingressi e cavo condividono un solo thread. Nessun accesso ai salvataggi batteria.
 Friend NotInheritable Class LocalLinkForm
     Inherits Form
 
-    Private ReadOnly parentCore, childCore As GBACore
+    Private ReadOnly machines As GBACore()
     Private ReadOnly cable As GBACore.MultiplayerCable
     Private ReadOnly clock As New System.Windows.Forms.Timer With {.Interval = 8}
     Private Const FrameClocks As Integer = 280896
@@ -20,76 +19,90 @@ Friend NotInheritable Class LocalLinkForm
     Private listener As LocalLinkAudio.Source
     Private ReadOnly audioButton As New ToolStripDropDownButton()
     Private audioNotice As String = ""
-    Private ReadOnly parentScreen, childScreen As New GbaScreen()
+    Private ReadOnly screens As GbaScreen()
+    Private ReadOnly audioModes As LocalLinkAudio.Source()
     Private ReadOnly status As New Label()
-    Private ReadOnly playerInput As New LocalPlayerInput(New WindowsGamepads())
+    Private ReadOnly playerInput As LocalPlayerInput
     Private ReadOnly controllerMenu As New ToolStripDropDownButton("Controller")
-    Private ReadOnly seatMenus As ToolStripMenuItem() = {New ToolStripMenuItem("P1 · Genitore"), New ToolStripMenuItem("P2 · Figlio")}
-    Private ReadOnly seatLabels(1) As Label
-    Private ReadOnly romNames(1) As String
-    Private ReadOnly shownSlots As Integer() = {-2, -2}
-    Private ReadOnly shownStates(1) As LocalPlayerInput.PadStatus
+    Private ReadOnly seatMenus As ToolStripMenuItem()
+    Private ReadOnly seatLabels As Label()
+    Private ReadOnly romNames As String()
+    Private ReadOnly shownSlots As Integer()
+    Private ReadOnly shownStates As LocalPlayerInput.PadStatus()
     Private windowActive, inputPopup As Boolean
     Private ticks As Integer
     Private lastSlot, initialDirectory, suggestedName As String
     Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
 
-    Public Sub New(parentRom As String, childRom As String, bios As String, kind As GBACore.LocalCableKind)
+    Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind)
+        If paths.Length < 2 OrElse paths.Length > 4 Then Throw New ArgumentException("Servono da due a quattro cartucce.")
+        Dim group = paths.Length > 2
+        If group AndAlso kind <> GBACore.LocalCableKind.Multiplayer Then Throw New ArgumentException("Tre o quattro GBA richiedono il cavo multiplayer a 16 bit.")
         Dim titleName As String
         Select Case kind
-            Case GBACore.LocalCableKind.Multiplayer : titleName = "Multiplayer locale"
+            Case GBACore.LocalCableKind.Multiplayer : titleName = If(group, $"Multiplayer locale · {paths.Length} GBA", "Multiplayer locale")
             Case GBACore.LocalCableKind.NormalSerial : titleName = "Seriale normale"
             Case GBACore.LocalCableKind.Uart : titleName = "UART locale"
             Case Else : Throw New ArgumentOutOfRangeException(NameOf(kind))
         End Select
         Me.Text = "VB-GBA | " & titleName
         Me.StartPosition = FormStartPosition.CenterScreen
-        Me.ClientSize = New Size(1000, 535)
+        Me.ClientSize = New Size(1000, If(group, Math.Min(816, Math.Max(520, Screen.PrimaryScreen.WorkingArea.Height - 90)), 535))
         Me.MinimumSize = New Size(690, 390)
         Me.KeyPreview = True
         Me.BackColor = Color.FromArgb(21, 27, 36)
         Me.ForeColor = Color.WhiteSmoke
         Me.AutoScaleMode = AutoScaleMode.Dpi
 
-        parentCore = Boot(parentRom, bios)
-        childCore = Boot(childRom, bios)
+        machines = paths.Select(Function(path) Boot(path, bios)).ToArray()
         Select Case kind
-            Case GBACore.LocalCableKind.NormalSerial : cable = GBACore.MultiplayerCable.ConnectNormal(parentCore, childCore)
-            Case GBACore.LocalCableKind.Uart : cable = GBACore.MultiplayerCable.ConnectUart(parentCore, childCore)
-            Case Else : cable = GBACore.MultiplayerCable.Connect(parentCore, childCore)
+            Case GBACore.LocalCableKind.NormalSerial : cable = GBACore.MultiplayerCable.ConnectNormal(machines(0), machines(1))
+            Case GBACore.LocalCableKind.Uart : cable = GBACore.MultiplayerCable.ConnectUart(machines(0), machines(1))
+            Case Else : cable = If(group, GBACore.MultiplayerCable.ConnectGroup(machines), GBACore.MultiplayerCable.Connect(machines(0), machines(1)))
         End Select
-        If kind <> GBACore.LocalCableKind.Multiplayer Then
-            seatMenus(0).Text = "P1 · Unità 1"
-            seatMenus(1).Text = "P2 · Unità 2"
-        End If
+        Dim count = machines.Length
+        romNames = paths.Select(Function(path) IO.Path.GetFileName(path)).ToArray()
+        playerInput = New LocalPlayerInput(New WindowsGamepads(), count)
+        screens = New GbaScreen(count - 1) {}
+        seatLabels = New Label(count - 1) {}
+        shownSlots = Enumerable.Repeat(-2, count).ToArray()
+        shownStates = New LocalPlayerInput.PadStatus(count - 1) {}
+        seatMenus = New ToolStripMenuItem(count - 1) {}
+        For i = 0 To count - 1
+            Dim role = If(kind <> GBACore.LocalCableKind.Multiplayer, $"Unità {i + 1}", If(i = 0, "Genitore", "Figlio"))
+            seatMenus(i) = New ToolStripMenuItem($"P{i + 1} · {role}")
+        Next
         monitor = cable.OpenAudioMonitor()
         listener = If(ConfigManager.CurrentConfig.EnableAudio, LocalLinkAudio.Source.Both, LocalLinkAudio.Source.Muted)
+        Dim seats = {LocalLinkAudio.Source.Parent, LocalLinkAudio.Source.Child, LocalLinkAudio.Source.Third, LocalLinkAudio.Source.Fourth}
+        audioModes = {LocalLinkAudio.Source.Both}.Concat(seats.Take(count)).Append(LocalLinkAudio.Source.Muted).ToArray()
 
-        romNames(0) = IO.Path.GetFileName(parentRom)
-        romNames(1) = IO.Path.GetFileName(childRom)
-        initialDirectory = IO.Path.GetDirectoryName(IO.Path.GetFullPath(parentRom))
-        suggestedName = IO.Path.GetFileNameWithoutExtension(parentRom) & "-coppia.gbalink"
+        initialDirectory = IO.Path.GetDirectoryName(IO.Path.GetFullPath(paths(0)))
+        suggestedName = IO.Path.GetFileNameWithoutExtension(paths(0)) & If(group, "-gruppo.gbagroup", "-coppia.gbalink")
+        Dim bands = If(group, 2, 1)
         Dim grid As New TableLayoutPanel With {
-            .Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 5, .Padding = New Padding(10, 5, 10, 5)
+            .Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 2 + 3 * bands, .Padding = New Padding(10, 5, 10, 5)
         }
         grid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
         grid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
-        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 32))
-        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 30))
-        grid.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
-        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 56))
-        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 30))
+        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, If(group, 26, 32)))
+        For i = 1 To bands
+            grid.RowStyles.Add(New RowStyle(SizeType.Absolute, If(group, 24, 30)))
+            grid.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F / bands))
+            grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 56))
+        Next
+        grid.RowStyles.Add(New RowStyle(SizeType.Absolute, If(group, 26, 30)))
         Me.Controls.Add(grid)
         Dim toolbar As New ToolStrip With {
             .GripStyle = ToolStripGripStyle.Hidden, .Dock = DockStyle.Top, .TabStop = False,
             .BackColor = Me.BackColor, .ForeColor = Me.ForeColor
         }
-        Dim saveButton As New ToolStripButton("Salva coppia… (F5)")
-        Dim loadButton As New ToolStripButton("Apri coppia… (F9)")
+        Dim saveButton As New ToolStripButton(If(group, "Salva gruppo… (F5)", "Salva coppia… (F5)"))
+        Dim loadButton As New ToolStripButton(If(group, "Apri gruppo… (F9)", "Apri coppia… (F9)"))
         AddHandler saveButton.Click, Sub() ChooseCheckpoint(save:=True)
         AddHandler loadButton.Click, Sub() ChooseCheckpoint(save:=False)
         AddHandler pauseButton.Click, Sub() TogglePause()
-        For Each value In [Enum].GetValues(Of LocalLinkAudio.Source)()
+        For Each value In audioModes
             Dim choice = value
             Dim item As New ToolStripMenuItem(SourceName(choice)) With {.Tag = choice}
             AddHandler item.Click, Sub() SetListener(choice)
@@ -110,20 +123,27 @@ Friend NotInheritable Class LocalLinkForm
         Dim title = Caption("VB-GBA   /   " & modeName & "     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
         grid.Controls.Add(title, 0, 0)
         grid.SetColumnSpan(title, 2)
-        Dim blue = Color.FromArgb(117, 214, 244), amber = Color.FromArgb(252, 196, 111)
-        seatLabels(0) = Caption("", blue)
-        seatLabels(1) = Caption("", amber)
-        grid.Controls.Add(seatLabels(0), 0, 1)
-        grid.Controls.Add(seatLabels(1), 1, 1)
+        Dim inks = {Color.FromArgb(117, 214, 244), Color.FromArgb(252, 196, 111), Color.FromArgb(133, 223, 166), Color.FromArgb(219, 170, 246)}
+        Dim hints = {
+            "Frecce: direzione    Z / X: A / B    C / V: L / R" & vbCrLf & "Invio: Start    Backspace: Select",
+            "WASD: direzione    J / K: A / B    U / I: L / R" & vbCrLf & "P: Start    O: Select",
+            "T/F/G/H: direzione    Y / N: A / B    E / M: L / R" & vbCrLf & "B: Start    R: Select",
+            "8/4/2/6: direzione    1 / 3: A / B    7 / 9: L / R" & vbCrLf & "0: Start    5: Select   (fila numerica)"
+        }
+        For i = 0 To count - 1
+            Dim col = i Mod 2, row = 1 + 3 * (i \ 2)
+            seatLabels(i) = Caption("", inks(i))
+            screens(i) = New GbaScreen With {.IntegerScale = Not group}
+            grid.Controls.Add(seatLabels(i), col, row)
+            grid.Controls.Add(screens(i), col, row + 1)
+            grid.Controls.Add(Caption(hints(i), inks(i)), col, row + 2)
+        Next
+        If count = 3 Then grid.Controls.Add(Caption("P4  /  Posto non collegato", Color.Silver), 1, 4)
         ShowAssignments()
-        grid.Controls.Add(parentScreen, 0, 2)
-        grid.Controls.Add(childScreen, 1, 2)
-        grid.Controls.Add(Caption("Frecce: direzione    Z / X: A / B    C / V: L / R" & vbCrLf & "Invio: Start    Backspace: Select", blue), 0, 3)
-        grid.Controls.Add(Caption("WASD: direzione    J / K: A / B    U / I: L / R" & vbCrLf & "P: Start    O: Select", amber), 1, 3)
         status.Dock = DockStyle.Fill
         status.TextAlign = ContentAlignment.MiddleLeft
-        status.Text = "In attesa del modo multiplayer delle due cartucce."
-        grid.Controls.Add(status, 0, 4)
+        status.Text = "In attesa del collegamento delle cartucce."
+        grid.Controls.Add(status, 0, grid.RowCount - 1)
         grid.SetColumnSpan(status, 2)
         AddHandler clock.Tick, AddressOf AdvancePair
     End Sub
@@ -131,8 +151,8 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub BuildControllerMenu()
         controllerMenu.ToolTipText = "Assegna i controller XInput · F7 scambia solo i pad"
         AddHandler controllerMenu.DropDownOpening, Sub() RefreshControllerList()
-        For Each player In {Seat.Parent, Seat.Child}
-            Dim current = player
+        For i = 0 To machines.Length - 1
+            Dim current = CType(i, Seat)
             Dim menu = seatMenus(CInt(current))
             For slot = LocalPlayerInput.NoPad To 3
                 Dim selected = slot
@@ -145,7 +165,7 @@ Friend NotInheritable Class LocalLinkForm
             Next
             controllerMenu.DropDownItems.Add(menu)
         Next
-        Dim swap As New ToolStripMenuItem("Scambia i pad (F7)")
+        Dim swap As New ToolStripMenuItem(If(machines.Length > 2, "Ruota i pad (F7)", "Scambia i pad (F7)"))
         AddHandler swap.Click, Sub() SwapControllers()
         controllerMenu.DropDownItems.Add(New ToolStripSeparator())
         controllerMenu.DropDownItems.Add(swap)
@@ -162,13 +182,13 @@ Friend NotInheritable Class LocalLinkForm
     End Sub
 
     Private Sub SwapControllers()
-        playerInput.SwapPads()
+        playerInput.RotatePads()
         ShowAssignments()
     End Sub
 
     Private Sub ShowAssignments()
-        For Each player In {Seat.Parent, Seat.Child}
-            Dim i = CInt(player), slot = playerInput.SlotFor(player), state = playerInput.StatusFor(player)
+        For i = 0 To machines.Length - 1
+            Dim player = CType(i, Seat), slot = playerInput.SlotFor(player), state = playerInput.StatusFor(player)
             If seatLabels(i) Is Nothing OrElse (slot = shownSlots(i) AndAlso state = shownStates(i)) Then Continue For
             shownSlots(i) = slot
             shownStates(i) = state
@@ -181,7 +201,7 @@ Friend NotInheritable Class LocalLinkForm
                 Case LocalPlayerInput.PadStatus.WaitForNeutral : hint = $"Pad {slot + 1} · rilascia i tasti"
                 Case Else : hint = $"Pad {slot + 1} · pronto"
             End Select
-            Dim role = If(cable.Kind <> GBACore.LocalCableKind.Multiplayer, $"P{i + 1} · UNITÀ {i + 1}", If(i = 0, "P1 · GENITORE", "P2 · FIGLIO"))
+            Dim role = If(cable.Kind <> GBACore.LocalCableKind.Multiplayer, $"P{i + 1} · UNITÀ {i + 1}", If(i = 0, "P1 · GENITORE", $"P{i + 1} · FIGLIO"))
             seatLabels(i).Text = role & "  /  " & hint & "  /  " & romNames(i)
             For Each item As ToolStripMenuItem In seatMenus(i).DropDownItems
                 item.Checked = CInt(item.Tag) = slot
@@ -219,9 +239,11 @@ Friend NotInheritable Class LocalLinkForm
         StartSessionClock()
     End Sub
 
-    Private Shared Function SourceName(value As LocalLinkAudio.Source) As String
+    Private Function SourceName(value As LocalLinkAudio.Source) As String
         Select Case value
-            Case LocalLinkAudio.Source.Both : Return "Entrambi"
+            Case LocalLinkAudio.Source.Both : Return If(machines.Length = 2, "Entrambi", "Tutti")
+            Case LocalLinkAudio.Source.Third : Return "Solo P3"
+            Case LocalLinkAudio.Source.Fourth : Return "Solo P4"
             Case LocalLinkAudio.Source.Parent : Return "Solo P1"
             Case LocalLinkAudio.Source.Child : Return "Solo P2"
             Case Else : Return "Muto"
@@ -305,8 +327,9 @@ Friend NotInheritable Class LocalLinkForm
     Private Sub AdvancePair(sender As Object, e As EventArgs)
         Try
             playerInput.Poll(Environment.TickCount64)
-            parentCore.KeyState = playerInput.Pins(Seat.Parent)
-            childCore.KeyState = playerInput.Pins(Seat.Child)
+            For i = 0 To machines.Length - 1
+                machines(i).KeyState = playerInput.Pins(CType(i, Seat))
+            Next
             ShowAssignments()
             ' Un tick di Windows non dura necessariamente un frame. Non accumulare
             ' secondi di recupero dopo un dialogo, una sospensione o una macchina lenta.
@@ -319,8 +342,9 @@ Friend NotInheritable Class LocalLinkForm
                 frameDebt -= FrameSeconds
             End While
             StartBufferedAudio()
-            If (readyFrames And 1) <> 0 Then parentScreen.Present(parentCore.FramePixels)
-            If (readyFrames And 2) <> 0 Then childScreen.Present(childCore.FramePixels)
+            For i = 0 To machines.Length - 1
+                If (readyFrames And (1 << i)) <> 0 Then screens(i).Present(machines(i).FramePixels)
+            Next
             ticks += 1
             If ticks Mod 15 = 1 Then
                 Dim link = If(cable.Ready, "Cavo pronto", "Cavo in attesa")
@@ -350,30 +374,33 @@ Friend NotInheritable Class LocalLinkForm
     End Sub
 
     Private Sub ChooseCheckpoint(save As Boolean)
-        Dim wasRunning = clock.Enabled
+        Dim wasRunning = clock.Enabled, group = machines.Length > 2
         clock.Stop() ' Anche i timer WinForms possono scattare nel loop di un dialogo modale.
         UpdateInputGate()
         CloseSpeaker()
         Try
             Using picker As FileDialog = If(save, DirectCast(New SaveFileDialog With {.OverwritePrompt = True}, FileDialog),
                                             New OpenFileDialog With {.CheckFileExists = True})
-                picker.Title = If(save, "Salva entrambi i GBA", "Ripristina entrambi i GBA")
-                picker.Filter = "Partita a due VB-GBA (*.gbalink)|*.gbalink"
-                picker.DefaultExt = "gbalink"
+                picker.Title = If(group, If(save, "Salva gruppo multiplayer", "Ripristina gruppo multiplayer"),
+                                  If(save, "Salva entrambi i GBA", "Ripristina entrambi i GBA"))
+                picker.Filter = If(group, "Gruppo VB-GBA (*.gbagroup)|*.gbagroup", "Partita a due VB-GBA (*.gbalink)|*.gbalink")
+                picker.DefaultExt = If(group, "gbagroup", "gbalink")
                 picker.RestoreDirectory = True
                 picker.InitialDirectory = If(lastSlot Is Nothing, initialDirectory, IO.Path.GetDirectoryName(lastSlot))
                 picker.FileName = If(lastSlot IsNot Nothing, IO.Path.GetFileName(lastSlot), If(save, suggestedName, ""))
                 If picker.ShowDialog(Me) <> DialogResult.OK Then Return
                 Dim path = picker.FileName
                 If save Then
-                    cable.SavePairState(path)
+                    If group Then cable.SaveGroupState(path) Else cable.SavePairState(path)
                 Else
-                    cable.LoadPairState(path)
-                    parentScreen.Present(parentCore.FramePixels)
-                    childScreen.Present(childCore.FramePixels)
+                    If group Then cable.LoadGroupState(path) Else cable.LoadPairState(path)
+                    For i = 0 To machines.Length - 1
+                        screens(i).Present(machines(i).FramePixels)
+                    Next
                 End If
                 lastSlot = path
-                status.Text = If(save, "Coppia salvata: ", "Coppia ripristinata: ") & IO.Path.GetFileName(path) &
+                Dim action = If(group, If(save, "Gruppo salvato: ", "Gruppo ripristinato: "), If(save, "Coppia salvata: ", "Coppia ripristinata: "))
+                status.Text = action & IO.Path.GetFileName(path) &
                               $"    ·    Scambi: {cable.CompletedTransfers:N0}" & If(wasRunning, "", "    ·    In pausa")
             End Using
         Catch ex As Exception
@@ -388,7 +415,7 @@ Friend NotInheritable Class LocalLinkForm
         If keyData >= Keys.F5 AndAlso keyData <= Keys.F9 Then
             If (msg.LParam.ToInt64() And &H40000000L) = 0 Then
                 If keyData = Keys.F6 Then
-                    SetListener(CType((CInt(listener) + 1) Mod 4, LocalLinkAudio.Source))
+                    SetListener(audioModes((Array.IndexOf(audioModes, listener) + 1) Mod audioModes.Length))
                 ElseIf keyData = Keys.F7 Then
                     SwapControllers()
                 ElseIf keyData = Keys.F8 Then
@@ -411,20 +438,36 @@ Friend NotInheritable Class LocalLinkForm
         {Keys.D, 16}, {Keys.A, 32}, {Keys.W, 64}, {Keys.S, 128}, {Keys.I, 256}, {Keys.U, 512}
     }
 
+    Private Shared ReadOnly ThirdMap As New Dictionary(Of Keys, Integer) From {
+        {Keys.Y, 1}, {Keys.N, 2}, {Keys.R, 4}, {Keys.B, 8},
+        {Keys.H, 16}, {Keys.F, 32}, {Keys.T, 64}, {Keys.G, 128}, {Keys.M, 256}, {Keys.E, 512}
+    }
+    Private Shared ReadOnly FourthMap As New Dictionary(Of Keys, Integer) From {
+        {Keys.D1, 1}, {Keys.D3, 2}, {Keys.D5, 4}, {Keys.D0, 8},
+        {Keys.D6, 16}, {Keys.D4, 32}, {Keys.D8, 64}, {Keys.D2, 128}, {Keys.D9, 256}, {Keys.D7, 512}
+    }
+    Private Shared ReadOnly KeyboardMaps As Dictionary(Of Keys, Integer)() = {ParentMap, ChildMap, ThirdMap, FourthMap}
+
+    Private Function KeySeat(code As Keys, ByRef mask As Integer) As Integer
+        If machines IsNot Nothing Then
+            For i = 0 To machines.Length - 1
+                If KeyboardMaps(i).TryGetValue(code, mask) Then Return i
+            Next
+        End If
+        Return -1
+    End Function
+
     Protected Overrides Function IsInputKey(keyData As Keys) As Boolean
         Dim code = keyData And Keys.KeyCode
-        Return ParentMap.ContainsKey(code) OrElse ChildMap.ContainsKey(code) OrElse MyBase.IsInputKey(keyData)
+        Dim mask As Integer
+        Return KeySeat(code, mask) >= 0 OrElse MyBase.IsInputKey(keyData)
     End Function
 
     Private Sub SetKey(e As KeyEventArgs, down As Boolean)
         Dim mask As Integer
-        If ParentMap.TryGetValue(e.KeyCode, mask) Then
-            playerInput.KeyChange(Seat.Parent, CUShort(mask), down)
-        ElseIf ChildMap.TryGetValue(e.KeyCode, mask) Then
-            playerInput.KeyChange(Seat.Child, CUShort(mask), down)
-        Else
-            Return
-        End If
+        Dim seatNumber = KeySeat(e.KeyCode, mask)
+        If seatNumber < 0 Then Return
+        playerInput.KeyChange(CType(seatNumber, Seat), CUShort(mask), down)
         e.SuppressKeyPress = True
     End Sub
 
@@ -443,7 +486,8 @@ Friend NotInheritable Class LocalLinkForm
         ' non equivale a una nuova pressione fisica.
         If msg.Msg = &H100 AndAlso (msg.LParam.ToInt64() And &H40000000L) <> 0 Then
             Dim key = CType(msg.WParam.ToInt32(), Keys)
-            If ParentMap.ContainsKey(key) OrElse ChildMap.ContainsKey(key) Then Return True
+            Dim mask As Integer
+            If KeySeat(key, mask) >= 0 Then Return True
         End If
         Return MyBase.ProcessKeyEventArgs(msg)
     End Function

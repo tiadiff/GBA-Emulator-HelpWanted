@@ -50,13 +50,21 @@ The [JoyBus Host preview for Windows](https://github.com/tiadiff/GBA-Emulator-He
 
 The panel shows the bytes sent and returned. There is no GameCube emulator, network connection or physical cable in this mode. [Protocol, state compatibility and test results](docs/test-results.md#local-joybus-host).
 
+## Three or four players on one PC
+
+The [Group Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-group-link-preview) runs three or four separate GBA cartridges over **one local 16-bit multiplayer cable**. Choose **File → Multiplayer locale (3 o 4 GBA) → 3 giocatori… / 4 giocatori…** and select the cartridges in seat order. Each game has its own screen, keyboard bindings and XInput assignment. P1 starts transfers; P2–P4 cannot clock each other. To try the [original LinkCable_basic demo](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba), choose the same ROM at each prompt.
+
+[![Four simultaneous guest screens, IDs 0–3, each displaying the three other players' inputs.](docs/images/vb-gba-four-player.png)](docs/test-results.md#three-and-four-player-multiplayer)
+
+**F5/F9** save and restore the whole group, **F8** pauses it, **F6** selects mixed or individual audio and **F7** rotates the pad assignments without changing guest IDs. The earlier two-player window and its save format still work. [Controls, original test inputs and limits](docs/test-results.md#three-and-four-player-multiplayer).
+
 ## Two players on one PC
 
 The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-local-link-preview) runs two cartridges side by side. Choose **File → Multiplayer locale (2 GBA)…**, select P1's ROM, then P2's (it can be the same file). Each has its own controls: arrows and **Z/X** for P1; **WASD** and **J/K** for P2. The games exchange 16-bit words over the emulated GBA multiplayer port, not through mirrored keyboard events.
 
 [![Two guest screens: P1 holds A and receives B; P2 holds B and receives A.](docs/images/vb-gba-local-multiplayer.png)](docs/test-results.md#two-player-local-multiplayer)
 
-Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. That original preview is limited to **two players**; the separate group preview above extends local multiplayer to four. No netplay or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
 
 ### Send text over a local UART cable
 

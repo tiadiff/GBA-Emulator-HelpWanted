@@ -6,13 +6,17 @@ Partial Public Class GBACore
         Public Function OpenAudioMonitor() As LocalLinkAudio
             CheckBoundary()
             If monitor IsNot Nothing Then Throw New InvalidOperationException("Monitor audio già collegato.")
-            If parentCore.APU Is Nothing OrElse childCore.APU Is Nothing Then Throw New InvalidOperationException("Servono due APU.")
-            monitor = New LocalLinkAudio(Me, parentCore.APU, childCore.APU)
+            If members.Any(Function(c) c.APU Is Nothing) Then Throw New InvalidOperationException("Serve un'APU per ogni GBA.")
+            monitor = New LocalLinkAudio(Me, members.Select(Function(c) c.APU).ToArray())
             Return monitor
         End Function
 
         Friend Function CommonClock(parent As Boolean, localClock As Long) As Long
-            Return localClock + If(parent, parentOffset, childOffset)
+            Return localClock + offsets(If(parent, 0, 1))
+        End Function
+
+        Friend Function SeatClock(seat As Integer, localClock As Long) As Long
+            Return localClock + offsets(seat)
         End Function
 
         Friend ReadOnly Property AudioBoundary As Long
@@ -38,6 +42,8 @@ Public NotInheritable Class LocalLinkAudio
         Parent
         Child
         Muted
+        Third
+        Fourth
     End Enum
 
     Public Const SampleRate As Integer = GBACore.GBA_APU.SAMPLE_RATE
@@ -47,8 +53,9 @@ Public NotInheritable Class LocalLinkAudio
     Public Const BufferFrames As Integer = 8192 ' Meno di 190 ms; scartare i campioni più vecchi, non aggiungere latenza.
     Private Shared ReadOnly Format As New WaveFormat(SampleRate, 16, 2)
     Private ReadOnly wire As GBACore.MultiplayerCable
-    Private ReadOnly apuA, apuB As GBACore.GBA_APU
-    Private ReadOnly leftA(Horizon - 1), rightA(Horizon - 1), leftB(Horizon - 1), rightB(Horizon - 1) As Short
+    Private ReadOnly sources As GBACore.GBA_APU()
+    Private ReadOnly leftSamples, rightSamples As Short(,)
+    Private soloSeat As Integer = -1
     Private ReadOnly fifo(BufferFrames * 4 - 1) As Byte
     Private ReadOnly gate As New Object()
     Private mode As Source = Source.Muted
@@ -58,13 +65,26 @@ Public NotInheritable Class LocalLinkAudio
     Private discarded As Long
     Private closed As Boolean
 
-    Friend Sub New(cable As GBACore.MultiplayerCable, a As GBACore.GBA_APU, b As GBACore.GBA_APU)
+    Friend Sub New(cable As GBACore.MultiplayerCable, channels As GBACore.GBA_APU())
         wire = cable
-        apuA = a
-        apuB = b
-        apuA.PcmObserver = Sub(edge, tail, l, r) Capture(True, edge, tail, l, r)
-        apuB.PcmObserver = Sub(edge, tail, l, r) Capture(False, edge, tail, l, r)
+        sources = channels
+        leftSamples = New Short(channels.Length - 1, Horizon - 1) {}
+        rightSamples = New Short(channels.Length - 1, Horizon - 1) {}
+        For i = 0 To channels.Length - 1
+            Dim seat = i
+            sources(i).PcmObserver = Sub(edge, tail, l, r) Capture(seat, edge, tail, l, r)
+        Next
     End Sub
+
+    Private Shared Function SoloIndex(selection As Source) As Integer
+        Select Case selection
+            Case Source.Parent : Return 0
+            Case Source.Child : Return 1
+            Case Source.Third : Return 2
+            Case Source.Fourth : Return 3
+            Case Else : Return -1
+        End Select
+    End Function
 
     Public ReadOnly Property QueuedBytes As Integer
         Get
@@ -86,10 +106,12 @@ Public NotInheritable Class LocalLinkAudio
     ' i precedenti: un callback tardivo ottiene zeri senza consumare il nuovo audio.
     Public Function BeginOutput(selection As Source, Optional volume As Single = 1.0F) As IWaveProvider
         If closed Then Throw New ObjectDisposedException(NameOf(LocalLinkAudio))
-        If Not [Enum].IsDefined(selection) Then Throw New ArgumentOutOfRangeException(NameOf(selection))
+        Dim solo = SoloIndex(selection)
+        If Not [Enum].IsDefined(selection) OrElse solo >= sources.Length Then Throw New ArgumentOutOfRangeException(NameOf(selection))
         If Not Single.IsFinite(volume) OrElse volume < 0 OrElse volume > 1 Then Throw New ArgumentOutOfRangeException(NameOf(volume))
         StopOutput()
         mode = selection
+        soloSeat = solo
         gain = volume
         Return New Reader(Me, epoch)
     End Function
@@ -99,10 +121,8 @@ Public NotInheritable Class LocalLinkAudio
         origin = wire.AudioBoundary
         mode = Source.Muted
         nextFrame = 0
-        Array.Clear(leftA)
-        Array.Clear(rightA)
-        Array.Clear(leftB)
-        Array.Clear(rightB)
+        Array.Clear(leftSamples)
+        Array.Clear(rightSamples)
         SyncLock gate
             epoch += 1
             head = 0
@@ -117,20 +137,15 @@ Public NotInheritable Class LocalLinkAudio
         Return (clocks >> 24) * SampleRate + ((((clocks And (ClockRate - 1)) * SampleRate) + correction) >> 24)
     End Function
 
-    Private Sub Capture(parent As Boolean, edge As Long, tail As Integer, l As Short, r As Short)
+    Private Sub Capture(seat As Integer, edge As Long, tail As Integer, l As Short, r As Short)
         If mode = Source.Muted Then Return
-        Dim delta = wire.CommonClock(parent, edge) - origin
+        Dim delta = wire.SeatClock(seat, edge) - origin
         ' Il campione al bordo esatto chiude il frame precedente.
         Dim frame = FramesAt(delta, -CLng(tail) - 1)
         If frame < nextFrame OrElse frame - nextFrame >= Horizon Then Return
         Dim i = CInt(frame And (Horizon - 1))
-        If parent Then
-            leftA(i) = l
-            rightA(i) = r
-        Else
-            leftB(i) = l
-            rightB(i) = r
-        End If
+        leftSamples(seat, i) = l
+        rightSamples(seat, i) = r
     End Sub
 
     Private Sub Encode(value As Integer, at As Integer)
@@ -146,22 +161,19 @@ Public NotInheritable Class LocalLinkAudio
             Dim tail = (head + queued) Mod fifo.Length
             While nextFrame < limit
                 Dim i = CInt(nextFrame And (Horizon - 1))
-                Dim l, r As Integer
-                Select Case mode
-                    Case Source.Parent
-                        l = leftA(i)
-                        r = rightA(i)
-                    Case Source.Child
-                        l = leftB(i)
-                        r = rightB(i)
-                    Case Else
-                        l = (CInt(leftA(i)) + leftB(i)) \ 2
-                        r = (CInt(rightA(i)) + rightB(i)) \ 2
-                End Select
-                leftA(i) = 0
-                rightA(i) = 0
-                leftB(i) = 0
-                rightB(i) = 0
+                Dim l As Integer = 0, r As Integer = 0
+                For seat = 0 To sources.Length - 1
+                    If soloSeat < 0 OrElse soloSeat = seat Then
+                        l += leftSamples(seat, i)
+                        r += rightSamples(seat, i)
+                    End If
+                    leftSamples(seat, i) = 0
+                    rightSamples(seat, i) = 0
+                Next
+                If soloSeat < 0 Then
+                    l = l \ sources.Length
+                    r = r \ sources.Length
+                End If
                 If queued > fifo.Length - 4 Then
                     ' I lettori normali sono allineati al frame; conservare anche
                     ' la fase di un lettore che ha richiesto un numero dispari di byte.
@@ -227,8 +239,9 @@ Public NotInheritable Class LocalLinkAudio
     Public Sub Dispose() Implements IDisposable.Dispose
         If closed Then Return
         StopOutput()
-        apuA.PcmObserver = Nothing
-        apuB.PcmObserver = Nothing
+        For Each apu In sources
+            apu.PcmObserver = Nothing
+        Next
         wire.CloseAudioMonitor(Me)
         closed = True
     End Sub

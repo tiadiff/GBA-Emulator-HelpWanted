@@ -45,6 +45,14 @@ Public Class Form1
         Dim pairItem As New ToolStripMenuItem("Multiplayer locale (2 GBA)…")
         AddHandler pairItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Multiplayer)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), pairItem)
+        Dim groupItem As New ToolStripMenuItem("Multiplayer locale (3 o 4 GBA)")
+        For count = 3 To 4
+            Dim seats = count
+            Dim item As New ToolStripMenuItem($"{seats} giocatori…")
+            AddHandler item.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.Multiplayer, seats)
+            groupItem.DropDownItems.Add(item)
+        Next
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), groupItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
         AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
@@ -125,6 +133,28 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
+        If args(1) = "--local-group" Then
+            Try
+                Dim count As Integer
+                Dim usage = "Uso: --local-group <3|4> <ROM condivisa o una ROM per posto> [--bios <BIOS>]"
+                If args.Length < 4 OrElse Not Integer.TryParse(args(2), count) OrElse (count <> 3 AndAlso count <> 4) Then Throw New ArgumentException(usage)
+                Dim carts = args.Skip(3).ToList()
+                Dim bios As String = Nothing
+                Dim flag = carts.IndexOf("--bios")
+                If flag >= 0 Then
+                    If flag <> carts.Count - 2 OrElse flag = 0 Then Throw New ArgumentException(usage)
+                    bios = carts(flag + 1)
+                    carts.RemoveRange(flag, 2)
+                End If
+                If carts.Count = 1 Then carts = Enumerable.Repeat(carts(0), count).ToList()
+                If carts.Count <> count Then Throw New ArgumentException(usage)
+                ShowLocalLink(carts.ToArray(), bios, GBACore.LocalCableKind.Multiplayer)
+                BeginInvoke(Sub() Close())
+            Catch ex As Exception
+                StatusLabelStatus.Text = "Multiplayer: " & ex.Message
+            End Try
+            Return
+        End If
         If args(1) = "--joybus-host" Then
             If args.Length < 3 OrElse args.Length > 4 Then
                 StatusLabelStatus.Text = "Uso: --joybus-host <ROM GBA> [BIOS]"
@@ -150,7 +180,7 @@ Public Class Form1
                 Return
             End If
             Try
-                ShowLocalLink(args(2), args(3), If(args.Length = 5, args(4), Nothing), linkKind.Value)
+                ShowLocalLink({args(2), args(3)}, If(args.Length = 5, args(4), Nothing), linkKind.Value)
                 BeginInvoke(Sub() Close())
             Catch ex As Exception
                 StatusLabelStatus.Text = "Multiplayer: " & ex.Message
@@ -204,17 +234,19 @@ Public Class Form1
         End Using
     End Sub
 
-    Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind)
+    Private Sub ChooseLocalLink(kind As GBACore.LocalCableKind, Optional count As Integer = 2)
         Dim resumeSolo = EmulationRunning
         Try
             PauseForFileAccess()
             If resumeSolo Then Emulator.APU?.StopAudio()
             Using picker As New OpenFileDialog With {.Filter = "GBA ROMs|*.gba", .Title = "P1 · Scegli la prima cartuccia"}
-                If picker.ShowDialog(Me) <> DialogResult.OK Then Return
-                Dim first = picker.FileName
-                picker.Title = "P2 · Scegli la seconda cartuccia (Invio per usare la stessa)"
-                If picker.ShowDialog(Me) <> DialogResult.OK Then Return
-                ShowLocalLink(first, picker.FileName, Nothing, kind)
+                Dim carts(count - 1) As String
+                For seat = 0 To count - 1
+                    If seat > 0 Then picker.Title = $"P{seat + 1} · Scegli la cartuccia (Invio per usare la stessa)"
+                    If picker.ShowDialog(Me) <> DialogResult.OK Then Return
+                    carts(seat) = picker.FileName
+                Next
+                ShowLocalLink(carts, Nothing, kind)
             End Using
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "Multiplayer locale", MessageBoxButtons.OK, MessageBoxIcon.Error)
@@ -226,8 +258,8 @@ Public Class Form1
         End Try
     End Sub
 
-    Private Sub ShowLocalLink(first As String, second As String, bios As String, kind As GBACore.LocalCableKind)
-        Using pair As New LocalLinkForm(first, second, bios, kind)
+    Private Sub ShowLocalLink(paths As String(), bios As String, kind As GBACore.LocalCableKind)
+        Using pair As New LocalLinkForm(paths, bios, kind)
             pair.Icon = Me.Icon
             pair.ShowDialog(Me)
         End Using

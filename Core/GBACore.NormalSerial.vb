@@ -99,7 +99,7 @@ Partial Public Class GBACore
             normalDriver = endpoint
             halfPeriod = If((endpoint.IO(&H128) And 2) = 0, 32, 4)
             clockLow = False
-            Dim offset = If(endpoint Is parentCore, parentOffset, childOffset)
+            Dim offset = offsets(If(endpoint Is parentCore, 0, 1))
             normalNext = endpoint.masterClock + offset + halfPeriod
             Return True
         End Function

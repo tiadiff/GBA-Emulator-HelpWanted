@@ -194,7 +194,8 @@ Partial Public Class GBACore
 
     Private Function PrepareSlot(bytes As Byte(), Optional embedded As Boolean = False) As PreparedSlot
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
-        If legacy AndAlso (embedded OrElse bytes.Take(PairMagic.Length).SequenceEqual(PairMagic)) Then
+        If legacy AndAlso (embedded OrElse bytes.Take(PairMagic.Length).SequenceEqual(PairMagic) OrElse
+                           bytes.Take(GroupMagic.Length).SequenceEqual(GroupMagic)) Then
             Throw New InvalidDataException("Formato non compatibile con uno slot individuale.")
         End If
         Dim size = bytes.Length
