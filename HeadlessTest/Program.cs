@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using WinFormsApp1;
 
+if (args is ["--multiplayer-state", ..]) return MultiplayerChecks.RunStates(args);
 if (args is ["--multiplayer", ..]) return MultiplayerChecks.Run(args);
 if (args is ["--link-gpio", ..]) return LinkGpioChecks.Run(args);
 if (args is ["--stop" or "--write-sleep-rom", ..]) return StopChecks.Run(args);
@@ -44,6 +45,7 @@ if (args.Length is < 2 or > 3 || !File.Exists(args[0]) ||
     Console.Error.WriteLine("       "+StopChecks.Usage);
     Console.Error.WriteLine("       "+LinkGpioChecks.Usage);
     Console.Error.WriteLine("       "+MultiplayerChecks.Usage);
+    Console.Error.WriteLine("       " + MultiplayerChecks.StateUsage);
     Console.Error.WriteLine("       HeadlessTest --keypad");
     Console.Error.WriteLine("       " + KeypadChecks.Usage);
     Console.Error.WriteLine("       HeadlessTest --window-scenes");

@@ -3,7 +3,7 @@ Imports System.Drawing.Imaging
 Imports System.Runtime.InteropServices
 
 ' Entrambi i core, i due ingressi e il cavo vivono sullo stesso thread UI.
-' La sessione è volatile: non apre slot, file batteria o dispositivi audio.
+' I checkpoint espliciti contengono entrambi i GBA. Nessun accesso ai salvataggi batteria.
 Friend NotInheritable Class LocalLinkForm
     Inherits Form
 
@@ -14,11 +14,13 @@ Friend NotInheritable Class LocalLinkForm
     Private ReadOnly status As New Label()
     Private parentKeys, childKeys As Integer
     Private ticks As Integer
+    Private lastSlot, initialDirectory, suggestedName As String
+    Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
 
     Public Sub New(parentRom As String, childRom As String, bios As String)
         Me.Text = "VB-GBA | Multiplayer locale"
         Me.StartPosition = FormStartPosition.CenterScreen
-        Me.ClientSize = New Size(1000, 505)
+        Me.ClientSize = New Size(1000, 535)
         Me.MinimumSize = New Size(690, 390)
         Me.KeyPreview = True
         Me.BackColor = Color.FromArgb(21, 27, 36)
@@ -29,6 +31,8 @@ Friend NotInheritable Class LocalLinkForm
         childCore = Boot(childRom, bios)
         cable = GBACore.MultiplayerCable.Connect(parentCore, childCore)
 
+        initialDirectory = IO.Path.GetDirectoryName(IO.Path.GetFullPath(parentRom))
+        suggestedName = IO.Path.GetFileNameWithoutExtension(parentRom) & "-coppia.gbalink"
         Dim grid As New TableLayoutPanel With {
             .Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 5, .Padding = New Padding(10, 5, 10, 5)
         }
@@ -40,6 +44,17 @@ Friend NotInheritable Class LocalLinkForm
         grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 56))
         grid.RowStyles.Add(New RowStyle(SizeType.Absolute, 30))
         Me.Controls.Add(grid)
+        Dim toolbar As New ToolStrip With {
+            .GripStyle = ToolStripGripStyle.Hidden, .Dock = DockStyle.Top, .TabStop = False,
+            .BackColor = Me.BackColor, .ForeColor = Me.ForeColor
+        }
+        Dim saveButton As New ToolStripButton("Salva coppia… (F5)")
+        Dim loadButton As New ToolStripButton("Apri coppia… (F9)")
+        AddHandler saveButton.Click, Sub() ChooseCheckpoint(save:=True)
+        AddHandler loadButton.Click, Sub() ChooseCheckpoint(save:=False)
+        AddHandler pauseButton.Click, Sub() TogglePause()
+        toolbar.Items.AddRange({saveButton, loadButton, New ToolStripSeparator(), pauseButton})
+        Me.Controls.Add(toolbar)
 
         Dim title = Caption("VB-GBA   /   MULTIPLAYER LOCALE     ·     " & If(bios Is Nothing, "HLE", "BIOS"), Color.White)
         grid.Controls.Add(title, 0, 0)
@@ -88,13 +103,73 @@ Friend NotInheritable Class LocalLinkForm
             ticks += 1
             If ticks Mod 15 = 1 Then
                 Dim link = If(cable.Ready, "Cavo pronto", "Cavo in attesa")
-                status.Text = $"{link}    ·    Scambi completati: {cable.CompletedTransfers:N0}    ·    Sessione in memoria, senza audio o salvataggi su disco."
+                status.Text = $"{link}    ·    Scambi completati: {cable.CompletedTransfers:N0}    ·    Audio disattivato; nessun salvataggio batteria."
             End If
         Catch ex As Exception
             clock.Stop()
             status.Text = "Sessione interrotta: " & ex.Message
         End Try
     End Sub
+
+    Private Sub TogglePause()
+        If clock.Enabled Then
+            clock.Stop()
+            pauseButton.Text = "Riprendi (F8)"
+            status.Text = $"In pausa    ·    Scambi completati: {cable.CompletedTransfers:N0}"
+        Else
+            pauseButton.Text = "Pausa (F8)"
+            clock.Start()
+        End If
+    End Sub
+
+    Private Sub ChooseCheckpoint(save As Boolean)
+        Dim wasRunning = clock.Enabled
+        clock.Stop() ' Anche i timer WinForms possono scattare nel loop di un dialogo modale.
+        Try
+            Using picker As FileDialog = If(save, DirectCast(New SaveFileDialog With {.OverwritePrompt = True}, FileDialog),
+                                            New OpenFileDialog With {.CheckFileExists = True})
+                picker.Title = If(save, "Salva entrambi i GBA", "Ripristina entrambi i GBA")
+                picker.Filter = "Partita a due VB-GBA (*.gbalink)|*.gbalink"
+                picker.DefaultExt = "gbalink"
+                picker.RestoreDirectory = True
+                picker.InitialDirectory = If(lastSlot Is Nothing, initialDirectory, IO.Path.GetDirectoryName(lastSlot))
+                picker.FileName = If(lastSlot IsNot Nothing, IO.Path.GetFileName(lastSlot), If(save, suggestedName, ""))
+                If picker.ShowDialog(Me) <> DialogResult.OK Then Return
+                Dim path = picker.FileName
+                If save Then
+                    cable.SavePairState(path)
+                Else
+                    cable.LoadPairState(path)
+                    parentScreen.Present(parentCore.FramePixels)
+                    childScreen.Present(childCore.FramePixels)
+                End If
+                lastSlot = path
+                status.Text = If(save, "Coppia salvata: ", "Coppia ripristinata: ") & IO.Path.GetFileName(path) &
+                              $"    ·    Scambi: {cable.CompletedTransfers:N0}" & If(wasRunning, "", "    ·    In pausa")
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "Salvataggio multiplayer", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        Finally
+            ' Le pressioni fisiche durante il dialogo non vanno consegnate ai giochi.
+            parentKeys = 0
+            childKeys = 0
+            If wasRunning Then clock.Start()
+        End Try
+    End Sub
+
+    Protected Overrides Function ProcessCmdKey(ByRef msg As Message, keyData As Keys) As Boolean
+        If keyData = Keys.F5 OrElse keyData = Keys.F8 OrElse keyData = Keys.F9 Then
+            If (msg.LParam.ToInt64() And &H40000000L) = 0 Then
+                If keyData = Keys.F8 Then
+                    TogglePause()
+                Else
+                    ChooseCheckpoint(save:=(keyData = Keys.F5))
+                End If
+            End If
+            Return True
+        End If
+        Return MyBase.ProcessCmdKey(msg, keyData)
+    End Function
 
     Private Shared ReadOnly ParentMap As New Dictionary(Of Keys, Integer) From {
         {Keys.Z, 1}, {Keys.X, 2}, {Keys.Back, 4}, {Keys.Enter, 8},

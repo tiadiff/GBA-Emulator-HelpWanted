@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using WinFormsApp1;
 
-internal static class MultiplayerChecks
+internal static partial class MultiplayerChecks
 {
     internal const string Usage = "HeadlessTest --multiplayer <directory> [16 KiB BIOS]";
     private const uint Io = 0x04000000;

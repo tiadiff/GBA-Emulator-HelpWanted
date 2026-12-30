@@ -50,7 +50,11 @@ The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-Hel
 
 [![Two guest screens: P1 holds A and receives B; P2 holds B and receives A.](docs/images/vb-gba-local-multiplayer.png)](docs/test-results.md#two-player-local-multiplayer)
 
-Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The paired window is silent and never opens or writes game saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The paired window is silent and does not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
+
+### Resume a linked session
+
+The [Link Checkpoints preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-states-preview) can save both games **and the cable** to one file. Press **F5** in the two-player window to save, **F9** to reopen, and **F8** to pause or resume both screens. Reopen the same two cartridges in the same order and firmware mode. Neither a single-player slot nor a battery save is overwritten. The earlier Local Link package does not read these files. [Replay results and file compatibility](docs/test-results.md#two-player-checkpoints).
 
 ## Link-port GPIO and serial wake
 

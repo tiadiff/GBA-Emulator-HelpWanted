@@ -154,6 +154,10 @@ Partial Public Class GBACore
 
     Public Sub SaveState(path As String)
         CheckPairAccess()
+        WriteAtomic(path, EncodeSlot())
+    End Sub
+
+    Private Function EncodeSlot() As Byte()
         If APU Is Nothing Then Throw New InvalidOperationException("Nessuna partita da salvare.")
         Using stream As New MemoryStream(1024 * 1024)
             Using writer As New BinaryWriter(stream)
@@ -169,15 +173,30 @@ Partial Public Class GBACore
                 Using sha = SHA256.Create()
                     writer.Write(sha.ComputeHash(stream.GetBuffer(), 0, CInt(stream.Length)))
                 End Using
-                WriteAtomic(path, stream.ToArray())
+                Return stream.ToArray()
             End Using
         End Using
-    End Sub
+    End Function
+
+    ' Il file è già in memoria: verifica su un core provvisorio senza ROM e
+    ' conserva i limiti del payload per applicare gli stessi byte senza riaprire il file.
+    Private NotInheritable Class PreparedSlot
+        Public Data As Byte()
+        Public Size, Start, Version As Integer
+        Public Legacy As Boolean
+        Public Staged As GBACore
+    End Class
 
     Public Sub LoadState(path As String)
         CheckPairAccess()
-        Dim bytes = ReadBounded(path, MaxSlotBytes)
+        ApplySlot(PrepareSlot(ReadBounded(path, MaxSlotBytes)))
+    End Sub
+
+    Private Function PrepareSlot(bytes As Byte(), Optional embedded As Boolean = False) As PreparedSlot
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
+        If legacy AndAlso (embedded OrElse bytes.Take(PairMagic.Length).SequenceEqual(PairMagic)) Then
+            Throw New InvalidDataException("Formato non compatibile con uno slot individuale.")
+        End If
         Dim size = bytes.Length
         If Not legacy Then
             size -= DigestSize
@@ -218,10 +237,20 @@ Partial Public Class GBACore
                     staging.eepromSize <> eepromSize AndAlso Not eepromUnprobedImage Then
                     Throw New InvalidDataException("Capacità EEPROM dello stato non compatibile.")
                 End If
-                stream.Position = start
-                If APU Is Nothing Then APU = New GBA_APU(Me, playAudio:=False)
-                TransferState(New StateStream(reader), legacy, version)
+                If embedded AndAlso version < WindowSlotVersion Then Throw New InvalidDataException("Slot di coppia incompleto.")
+                Return New PreparedSlot With {
+                    .Data = bytes, .Size = size, .Start = CInt(start), .Legacy = legacy,
+                    .Version = version, .Staged = staging
+                }
             End Using
+        End Using
+    End Function
+
+    Private Sub ApplySlot(slot As PreparedSlot)
+        Using stream As New MemoryStream(slot.Data, 0, slot.Size, writable:=False), reader As New BinaryReader(stream)
+            stream.Position = slot.Start
+            If APU Is Nothing Then APU = New GBA_APU(Me, playAudio:=False)
+            TransferState(New StateStream(reader), slot.Legacy, slot.Version)
         End Using
         ' Un rewind dello slot non deve riscrivere automaticamente il salvataggio della cartuccia.
         BatteryModified = False

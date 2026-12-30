@@ -69,13 +69,14 @@ Partial Public Class GBACore
     ' Due endpoint locali, stesso thread. Il collegamento possiede l'evento
     ' condiviso; nessun thread di rete, ROM riconosciuta per nome o scambio
     ' artificiale di tasti. Per giocare usare Advance, non un frame per volta su ciascun core.
-    Public NotInheritable Class MultiplayerCable
+    Partial Public NotInheritable Class MultiplayerCable
         Implements IDisposable
         Private parentCore As GBACore, childCore As GBACore
         Private parentOffset, childOffset, target As Long
         Private active, withChild, parentDone, childDone As Boolean
         Private firstWord, secondWord As UShort
         Private exchanges As Long
+        Private inAdvance As Boolean
         ' Durate di riferimento mGBA per uno/due partecipanti, in clock ARM.
         ' Includono framing e timeout; non sono nuove misure su console fisica.
         Private Shared ReadOnly AloneClocks As Integer() = {31976, 8378, 5750, 3140}
@@ -183,7 +184,21 @@ Partial Public Class GBACore
         ' indivisibili; durante HALT i salti sono brevi e rispettano il termine
         ' seriale. In STOP avanza solo la posizione del peer sul calendario host.
         Public Function Advance(clocks As Integer, Optional draw As Boolean = False) As Integer
+            CheckBoundary()
+            inAdvance = True
+            Try
+                Return AdvancePair(clocks, draw)
+            Finally
+                inAdvance = False
+            End Try
+        End Function
+
+        Private Sub CheckBoundary()
             If parentCore Is Nothing Then Throw New ObjectDisposedException(NameOf(MultiplayerCable))
+            If inAdvance Then Throw New InvalidOperationException("Attendere il termine del passo della coppia.")
+        End Sub
+
+        Private Function AdvancePair(clocks As Integer, draw As Boolean) As Integer
             If clocks < 0 OrElse clocks > 280896 Then Throw New ArgumentOutOfRangeException(NameOf(clocks))
             target += clocks
             Dim frames As Integer = 0
@@ -206,6 +221,7 @@ Partial Public Class GBACore
 
         Public Sub Dispose() Implements IDisposable.Dispose
             If parentCore Is Nothing Then Return
+            CheckBoundary()
             CancelTransfer()
             parentCore.multiWire = Nothing
             childCore.multiWire = Nothing

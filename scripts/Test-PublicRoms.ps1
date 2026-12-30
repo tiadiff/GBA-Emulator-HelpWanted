@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -17,7 +17,9 @@ if ($AllCurrent) {
     $IncludeStop = $true
     $IncludeLinkGpio = $true
     $IncludeMultiplayer = $true
+    $IncludeMultiplayerState = $true
 }
+if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -153,6 +155,13 @@ try {
             'Multiplayer basic: 4/4 paired guest screens',
             'Multiplayer raw: 2/2 child-first guest transfers'
         )
+        if ($IncludeMultiplayerState) {
+            Invoke-Check -Arguments @('--multiplayer-state', $scratch) -RequiredLines @(
+                'Pair state timing: 5/5 phases; both endpoint states, retained frames and cable identical',
+                'Pair state guest replay: 97/97 paired frames; registers, clocks, LCD, PCM and final files identical',
+                'Pair state guards: damaged/truncated, solo formats, P2 ROM/BIOS and locked replacement PASS'
+            )
+        }
     }
     $suite = Join-Path $scratch 'suite.gba'
     Expand-Rom 'mgba-r83.zip' 'suite.gba' 'suite.gba' 524288
@@ -235,6 +244,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeMultiplayerState) {
+            'Pair checkpoints: **5/5** cable phases and **97/97** paired replay frames; rejection leaves both live endpoints unchanged.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeMultiplayer) {
