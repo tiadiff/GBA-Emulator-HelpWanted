@@ -5,7 +5,8 @@ Partial Public Class GBACore
     Private Shared ReadOnly PairMagic As Byte() = Text.Encoding.ASCII.GetBytes("VBGAPAIR")
 
     Partial Public NotInheritable Class MultiplayerCable
-        Private Const PairVersion As Integer = 1
+        Private Const PairVersion As Integer = 1 ' Identico formato per il cavo multiplayer.
+        Private Const NormalPairVersion As Integer = 2 ' Due shift register e fase del clock.
         Private Const FrameBytes As Integer = 240 * 160 * 4
         ' Due slot ordinari, i due ultimi frame e un piccolo header a lunghezza fissa.
         Private Const MaxPairBytes As Integer = 2 * (MaxSlotBytes + FrameBytes) + 128
@@ -35,7 +36,7 @@ Partial Public Class GBACore
             }
         End Function
 
-        Private Shared Sub CheckSchedule(s As WireState, a As GBACore, b As GBACore)
+        Private Shared Sub CheckSchedule(s As WireState, a As GBACore, b As GBACore, normal As Boolean)
             Dim parentBusy = a.InMultiplayer() AndAlso (a.IO(&H128) And &H80) <> 0
             Dim childBusy = b.InMultiplayer() AndAlso (b.IO(&H128) And &H80) <> 0
             Dim ok = s.Count >= 0 AndAlso s.Count < Long.MaxValue \ 4
@@ -51,7 +52,7 @@ Partial Public Class GBACore
             Select Case s.Phase
                 Case Participants.Idle
                     ' Un figlio armato può essere busy senza che esista alcuna scadenza.
-                    ok = ok AndAlso Not parentBusy AndAlso s.WaitA = NoDeadline AndAlso s.WaitB = NoDeadline AndAlso
+                    ok = ok AndAlso (normal OrElse Not parentBusy) AndAlso s.WaitA = NoDeadline AndAlso s.WaitB = NoDeadline AndAlso
                          s.WordA = 0 AndAlso s.WordB = 0
                 Case Participants.ParentOnly
                     ok = ok AndAlso parentBusy AndAlso Not a.IsStopped AndAlso s.WaitA > 0 AndAlso
@@ -62,7 +63,78 @@ Partial Public Class GBACore
                 Case Else
                     ok = False
             End Select
+            If normal AndAlso s.Phase <> Participants.Idle Then ok = False
             If Not ok Then Throw New InvalidDataException("Stato del cavo incompatibile con i due GBA.")
+        End Sub
+
+        Private Structure NormalState
+            Public Driver, Half, Flags, BitsA, BitsB As Byte
+            Public EdgeIn As Long ' Offset sul calendario comune, non sul clock di uno solo dei GBA.
+        End Structure
+
+        Private Function SnapshotNormal() As NormalState
+            Return New NormalState With {
+                .Driver = CByte(If(normalDriver Is Nothing, 0, If(normalDriver Is parentCore, 1, 2))),
+                .Half = CByte(halfPeriod), .BitsA = CByte(parentCore.normalBits), .BitsB = CByte(childCore.normalBits),
+                .Flags = CByte(If(clockLow, 1, 0) Or If(parentCore.normalOut, 2, 0) Or If(childCore.normalOut, 4, 0) Or
+                               If(parentCore.normalLaunched, 8, 0) Or If(childCore.normalLaunched, 16, 0)),
+                .EdgeIn = If(normalDriver Is Nothing, NoDeadline, normalNext - target)
+            }
+        End Function
+
+        Private Shared Sub CheckNormal(n As NormalState, w As WireState, a As GBACore, b As GBACore)
+            Dim low = (n.Flags And 1) <> 0
+            Dim ok = n.Driver <= 2 AndAlso n.Flags <= 31
+            For i = 0 To 1
+                Dim c = If(i = 0, a, b), bits = If(i = 0, n.BitsA, n.BitsB)
+                Dim started = c.InNormalMode() AndAlso (c.IO(&H128) And &H80) <> 0
+                Dim launched = (CInt(n.Flags) And (8 << i)) <> 0
+                Dim so = (CInt(n.Flags) And (2 << i)) <> 0
+                ok = ok AndAlso (started = (bits <> 0)) AndAlso bits <= c.NormalWidth()
+                If bits = 0 Then
+                    ok = ok AndAlso Not launched AndAlso Not so AndAlso n.Driver <> i + 1
+                Else
+                    ok = ok AndAlso Not c.IsStopped AndAlso (Not launched OrElse low) AndAlso
+                         (((c.IO(&H128) And 1) <> 0) = (n.Driver = i + 1))
+                    If n.Driver = i + 1 Then ok = ok AndAlso (launched = low)
+                End If
+            Next
+            If n.Driver = 0 Then
+                ok = ok AndAlso Not low AndAlso n.Half = 0 AndAlso n.EdgeIn = NoDeadline
+            Else
+                Dim lead = If(n.Driver = 1, w.LeadA, w.LeadB)
+                ok = ok AndAlso (n.Half = 4 OrElse n.Half = 32) AndAlso n.EdgeIn > 0 AndAlso n.EdgeIn <= lead + n.Half
+            End If
+            If Not ok Then Throw New InvalidDataException("Fase seriale incompatibile con i registri dei due GBA.")
+        End Sub
+
+        Private Shared Sub WriteNormalState(writer As BinaryWriter, n As NormalState)
+            writer.Write(n.Driver)
+            writer.Write(n.Half)
+            writer.Write(n.Flags)
+            writer.Write(n.BitsA)
+            writer.Write(n.BitsB)
+            writer.Write(n.EdgeIn)
+        End Sub
+
+        Private Shared Function ReadNormalState(reader As BinaryReader) As NormalState
+            Return New NormalState With {
+                .Driver = reader.ReadByte(), .Half = reader.ReadByte(), .Flags = reader.ReadByte(),
+                .BitsA = reader.ReadByte(), .BitsB = reader.ReadByte(), .EdgeIn = reader.ReadInt64()
+            }
+        End Function
+
+        Private Sub RestoreNormal(n As NormalState)
+            normalDriver = If(n.Driver = 0, Nothing, If(n.Driver = 1, parentCore, childCore))
+            normalNext = If(n.Driver = 0, Long.MaxValue, n.EdgeIn) ' Il nuovo target è zero.
+            halfPeriod = n.Half
+            clockLow = (n.Flags And 1) <> 0
+            parentCore.normalBits = n.BitsA
+            childCore.normalBits = n.BitsB
+            parentCore.normalOut = (n.Flags And 2) <> 0
+            childCore.normalOut = (n.Flags And 4) <> 0
+            parentCore.normalLaunched = (n.Flags And 8) <> 0
+            childCore.normalLaunched = (n.Flags And 16) <> 0
         End Sub
 
         Private Shared Sub WriteWire(writer As BinaryWriter, s As WireState)
@@ -117,11 +189,17 @@ Partial Public Class GBACore
                 Throw New ArgumentException("Usare un file di coppia con estensione .gbalink.", NameOf(path))
             End If
             Dim wire = Snapshot()
-            CheckSchedule(wire, parentCore, childCore)
+            CheckSchedule(wire, parentCore, childCore, IsNormalCable)
+            Dim serial As NormalState
+            If IsNormalCable Then
+                serial = SnapshotNormal()
+                CheckNormal(serial, wire, parentCore, childCore)
+            End If
             Using stream As New MemoryStream(), writer As New BinaryWriter(stream)
                 writer.Write(PairMagic)
-                writer.Write(PairVersion)
+                writer.Write(If(IsNormalCable, NormalPairVersion, PairVersion))
                 WriteWire(writer, wire)
+                If IsNormalCable Then WriteNormalState(writer, serial)
                 WriteEndpoint(writer, parentCore)
                 WriteEndpoint(writer, childCore)
                 Dim length = CInt(stream.Length)
@@ -143,12 +221,17 @@ Partial Public Class GBACore
             End If
             Using stream As New MemoryStream(data, 0, size, writable:=False), reader As New BinaryReader(stream)
                 stream.Position = PairMagic.Length
-                If reader.ReadInt32() <> PairVersion Then Throw New InvalidDataException("Versione del salvataggio di coppia non supportata.")
+                Dim version = reader.ReadInt32()
+                If version <> PairVersion AndAlso version <> NormalPairVersion Then Throw New InvalidDataException("Versione del salvataggio di coppia non supportata.")
+                If (version = NormalPairVersion) <> IsNormalCable Then Throw New InvalidDataException("Riaprire la coppia con lo stesso tipo di cavo.")
                 Dim wire = ReadWire(reader)
+                Dim serial As NormalState
+                If IsNormalCable Then serial = ReadNormalState(reader)
                 Dim a = ReadEndpoint(reader, parentCore)
                 Dim b = ReadEndpoint(reader, childCore)
                 If stream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo il secondo GBA.")
-                CheckSchedule(wire, a.Staged, b.Staged)
+                CheckSchedule(wire, a.Staged, b.Staged, IsNormalCable)
+                If IsNormalCable Then CheckNormal(serial, wire, a.Staged, b.Staged)
 
                 ' Nessun endpoint vivo è stato toccato prima della verifica completa.
                 parentCore.ApplySlot(a)
@@ -169,6 +252,7 @@ Partial Public Class GBACore
                 firstWord = wire.WordA
                 secondWord = wire.WordB
                 exchanges = wire.Count
+                If IsNormalCable Then RestoreNormal(serial)
                 ' I campioni già presentati al PC non fanno parte del checkpoint.
                 If monitor IsNot Nothing Then monitor.StopOutput()
             End Using

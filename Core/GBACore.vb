@@ -182,7 +182,13 @@ Partial Public Class GBACore
     Private Sub WritePowerControl(selector As Byte)
         IsHalted = True
         clockStopped = (selector And &H80) <> 0
-        If clockStopped AndAlso multiWire IsNot Nothing Then multiWire.CancelTransfer()
+        If clockStopped AndAlso multiWire IsNot Nothing Then
+            If multiWire.IsNormalCable Then
+                multiWire.AbortNormal(Me)
+            Else
+                multiWire.CancelTransfer()
+            End If
+        End If
     End Sub
     Private InternalVCount As Integer = 0
     Private CycleCount As Integer = 0

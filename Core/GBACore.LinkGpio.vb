@@ -18,6 +18,7 @@ Partial Public Class GBACore
     Private Function ReadLinkControl() As UShort
         Dim ctrl = ReadIO16(&H134)
         If Not IsLinkGpio(ctrl) Then
+            If HasNormalLead() AndAlso InNormalMode() Then Return CUShort((ctrl And &H41F0US) Or multiWire.NormalPins(Me))
             If InMultiplayer() Then
                 Dim terminals = CInt(ReadMultiControl() And &H0CUS) ' SI e SD hanno ordine invertito in SIOCNT.
                 Dim busy = multiDue <> Long.MaxValue OrElse (multiWire IsNot Nothing AndAlso multiWire.TransferActive)
@@ -37,6 +38,11 @@ Partial Public Class GBACore
         Dim old = ReadIO16(&H134)
         Dim wasMulti = InMultiplayer()
         Dim ctrl = CUShort(value And &HC1FFUS)
+        If HasNormalLead() Then
+            Dim nowNormal = NormalSelected(ctrl, ReadIO16(&H128))
+            If InNormalMode() AndAlso Not nowNormal Then multiWire.AbortNormal(Me)
+            If Not InNormalMode() AndAlso nowNormal Then StoreSio(&H128, CUShort(ReadIO16(&H128) And &H5F0BUS))
+        End If
         IO(&H134) = CByte(ctrl And &HFFUS)
         IO(&H135) = CByte(ctrl >> 8)
         SerialModeChanged(wasMulti)

@@ -23,7 +23,7 @@ Partial Public Class GBACore
 
     Private Sub SerialModeChanged(wasMulti As Boolean)
         If wasMulti = InMultiplayer() Then Return
-        If wasMulti AndAlso multiWire IsNot Nothing Then multiWire.CancelTransfer()
+        If wasMulti AndAlso multiWire IsNot Nothing AndAlso Not HasNormalLead() Then multiWire.CancelTransfer()
         multiDue = Long.MaxValue
         ' Fuori da MULTI il nuovo SIOCNT appartiene a un altro modo.
         If InMultiplayer() Then
@@ -34,6 +34,9 @@ Partial Public Class GBACore
 
     Private Function ReadMultiControl() As UShort
         Dim value = ReadIO16(&H128)
+        If HasNormalLead() AndAlso InNormalMode() Then
+            Return CUShort((value And &H5F8BUS) Or If(multiWire.NormalInput(Me), 4US, 0US))
+        End If
         If Not InMultiplayer() Then Return value
         value = value And &H7FF3US ' SI/SD sono ingressi, non latch di scrittura.
         If multiWire Is Nothing OrElse Not multiWire.IsParent(Me) Then value = value Or 4US
@@ -43,6 +46,13 @@ Partial Public Class GBACore
 
     Private Sub WriteSioControl(value As UShort, Optional strobeStart As Boolean = True)
         Dim old = ReadIO16(&H128), wasMulti = InMultiplayer()
+        If HasNormalLead() Then
+            If NormalSelected(ReadIO16(&H134), value) Then
+                WriteNormalControl(value, strobeStart)
+                Return
+            End If
+            If InNormalMode() Then multiWire.AbortNormal(Me)
+        End If
         Dim newMulti = MultiSelected(ReadIO16(&H134), value)
         If Not newMulti Then
             StoreSio(&H128, value)
@@ -83,7 +93,8 @@ Partial Public Class GBACore
         Private Shared ReadOnly AloneClocks As Integer() = {31976, 8378, 5750, 3140}
         Private Shared ReadOnly PairClocks As Integer() = {63427, 16241, 10998, 5755}
 
-        Private Sub New(a As GBACore, b As GBACore)
+        Private Sub New(a As GBACore, b As GBACore, normal As Boolean)
+            IsNormalCable = normal
             parentCore = a
             childCore = b
             parentOffset = -a.TotalCycles
@@ -93,6 +104,10 @@ Partial Public Class GBACore
         End Sub
 
         Public Shared Function Connect(parent As GBACore, child As GBACore) As MultiplayerCable
+            Return Attach(parent, child, normal:=False)
+        End Function
+
+        Private Shared Function Attach(parent As GBACore, child As GBACore, normal As Boolean) As MultiplayerCable
             ArgumentNullException.ThrowIfNull(parent)
             ArgumentNullException.ThrowIfNull(child)
             If parent Is child Then Throw New ArgumentException("Servono due core distinti.")
@@ -102,18 +117,28 @@ Partial Public Class GBACore
                 End If
             Next
             ' Un vecchio start su un'unità prima scollegata non deve bloccare il genitore.
-            If parent.InMultiplayer() Then parent.IO(&H128) = parent.IO(&H128) And CByte(&H0F)
-            Return New MultiplayerCable(parent, child)
+            If normal Then
+                For Each endpoint In {parent, child}
+                    If endpoint.InNormalMode() Then endpoint.StoreSio(&H128, CUShort(endpoint.ReadIO16(&H128) And &H5F0BUS))
+                Next
+            ElseIf parent.InMultiplayer() Then
+                parent.IO(&H128) = parent.IO(&H128) And CByte(&H0F)
+            End If
+            Return New MultiplayerCable(parent, child, normal)
         End Function
 
         Friend Function IsParent(endpoint As GBACore) As Boolean
-            Return endpoint Is parentCore
+            Return Not IsNormalCable AndAlso endpoint Is parentCore
         End Function
 
         Public ReadOnly Property Ready As Boolean
             Get
-                Return parentCore IsNot Nothing AndAlso parentCore.InMultiplayer() AndAlso childCore.InMultiplayer() AndAlso
-                       Not parentCore.IsStopped AndAlso Not childCore.IsStopped
+                If parentCore Is Nothing OrElse parentCore.IsStopped OrElse childCore.IsStopped Then Return False
+                If IsNormalCable Then
+                    Return parentCore.InNormalMode() AndAlso childCore.InNormalMode() AndAlso
+                           ((parentCore.IO(&H128) Xor childCore.IO(&H128)) And 1) <> 0
+                End If
+                Return parentCore.InMultiplayer() AndAlso childCore.InMultiplayer()
             End Get
         End Property
 
@@ -207,11 +232,16 @@ Partial Public Class GBACore
             Dim frames As Integer = 0
             While True
                 Dim a = parentCore.masterClock + parentOffset, b = childCore.masterClock + childOffset
-                If a >= target AndAlso b >= target Then Exit While
+                Dim common = Math.Min(a, b)
+                If normalNext <> Long.MaxValue AndAlso normalNext <= Math.Min(common, target) Then
+                    NormalEdge()
+                    Continue While
+                End If
+                If common >= target Then Exit While
                 Dim left = a <= b
                 Dim c = If(left, parentCore, childCore)
                 If Not c.IsRunning OrElse c.DebuggerPaused Then Throw New InvalidOperationException("Un endpoint non è in esecuzione.")
-                Dim remaining = CInt(target - Math.Min(a, b))
+                Dim remaining = CInt(Math.Min(target, normalNext) - common)
                 If c.IsStopped AndAlso Not c.StopWakePending Then
                     If left Then parentOffset += remaining Else childOffset += remaining
                 ElseIf c.StepCycle(True, Math.Min(64, remaining)) Then
@@ -226,7 +256,12 @@ Partial Public Class GBACore
             If parentCore Is Nothing Then Return
             CheckBoundary()
             If monitor IsNot Nothing Then monitor.Dispose()
-            CancelTransfer()
+            If IsNormalCable Then
+                AbortNormal(parentCore)
+                AbortNormal(childCore)
+            Else
+                CancelTransfer()
+            End If
             parentCore.multiWire = Nothing
             childCore.multiWire = Nothing
             parentCore = Nothing

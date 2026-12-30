@@ -174,6 +174,7 @@ Partial Public Class GBACore
                     Case &H120, &H122 : Return rawVal
                     Case &H124, &H126, &H12A
                         If InMultiplayer() Then Return rawVal
+                        If off = &H12A AndAlso HasNormalLead() AndAlso InNormalMode() AndAlso NormalWidth() = 8 Then Return rawVal And &HFFUS
                         Return OpenHalfword(address)
                     Case &H128 : Return ReadMultiControl()
                     Case &H130 : Return KeyState And &H3FFUS ' KEYINPUT

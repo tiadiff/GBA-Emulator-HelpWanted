@@ -52,6 +52,12 @@ The [Local Link preview for Windows](https://github.com/tiadiff/GBA-Emulator-Hel
 
 Two unmodified homebrew diagnostics pass with HLE and with a local BIOS, including a child starting first and waiting for the parent. The original Local Link preview is silent. Paired sessions do not touch the cartridges’ on-disk battery saves. **Two local players only**; no netplay, four-player mode or commercial compatibility claim. [Controls, test results and timing limits](docs/test-results.md#two-player-local-multiplayer). The [stable download](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/latest) is unchanged.
 
+### Normal serial: exchange 8 or 32 bits
+
+Use the [Normal Serial preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-normal-serial-preview) and choose **File → Cavo seriale normale (8/32 bit)…**. This is a different two-endpoint cable from **Multiplayer locale (2 GBA)**: each guest selects its word size, and either one can supply the clock. The normal cable shifts both directions at once, most significant bit first.
+
+To try it, select Rodrigo Alfonso's original [LinkSPI_demo v8.0.5](https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkSPI_demo.gba) for both cartridges. Let P2 select the external clock first (**O**, its GBA Select), then start P1 with **X + Enter** (B + Start, polling with the ready-line handshake). Hold Z on P1 and K on P2: each guest shows its own input after `>` and the other's after `<`. [Screens, checkpoint compatibility and limits](docs/test-results.md#normal-serial-link).
+
 ### Play with two controllers
 
 In the [Link Gamepads preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-gamepads-preview), open **Controller** in the two-player window. P1 starts on **Pad 1** and P2 on **Pad 2**. Choose any of the four Windows XInput slots or **Solo tastiera** for either player; **F7** swaps the pads, not the cartridges or keyboard controls. The menu shows which slots Windows currently detects. After plugging in, swapping or returning to the window, release the buttons and centre the left stick once.

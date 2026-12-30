@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -20,6 +20,7 @@ if ($AllCurrent) {
     $IncludeMultiplayerState = $true
     $IncludeLinkAudio = $true
     $IncludeGamepads = $true
+    $IncludeNormalSerial = $true
 }
 if ($IncludeMultiplayerState) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -155,6 +156,17 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
+    if ($IncludeNormalSerial) {
+        Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkSPI_demo.gba' `
+            'LinkSPI_demo.gba' '928697269d5783b3f6572f12ef57888adb66a94c02dc08bfcb3246b49c4a881f'
+        Invoke-Check -Arguments @('--normal-serial', (Join-Path $scratch 'LinkSPI_demo.gba')) -RequiredLines @(
+            'Normal serial shifts: 160/160 clock edges, live data, pins and independent IRQs',
+            'Normal serial boundaries: mixed widths, cancellation, idle pins and STOP PASS',
+            'Normal serial checkpoints: 4/4 phases replay byte-identically; wrong cable rejected both ways',
+            'LinkSPI polling: 4/4 paired guest exchanges',
+            'LinkSPI async: 2/2 guest IRQ replies and checkpoint replays'
+        )
+    }
     if ($IncludeMultiplayer -or $IncludeGamepads) {
         Get-VerifiedInput 'https://github.com/afska/gba-link-connection/releases/download/v8.0.5/LinkCable_basic.gba' `
             'LinkCable_basic.gba' '5bf4d103898ac37105787973aaea4e2b5a62973875bcd0edba4658785cd5525b'
@@ -266,6 +278,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeNormalSerial) {
+            'Normal 8/32-bit serial: **160/160** clock edges, **4/4** LinkSPI polling exchanges, **2/2** async replies and **4/4** checkpoint phases.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeGamepads) {
