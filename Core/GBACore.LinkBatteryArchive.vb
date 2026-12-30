@@ -63,14 +63,30 @@ Partial Public Class GBACore
 
         ' Opt-in. Caricare prima di eseguire i giochi, mai iniettare una batteria in una ROM già avviata.
         Public Sub OpenCartridgeArchive(path As String)
+            OpenBank(path, Nothing)
+        End Sub
+
+        ' Direct launch from an inspected roster must not silently create a missing
+        ' bank or use different progress with otherwise identical cartridge identities.
+        Public Sub OpenVerifiedCartridgeArchive(expected As CartridgeExchange)
+            ArgumentNullException.ThrowIfNull(expected)
+            OpenBank(expected.ArchivePath, expected)
+        End Sub
+
+        Private Sub OpenBank(path As String, expected As CartridgeExchange)
             CheckBoundary()
             If bank IsNot Nothing Then Throw New InvalidOperationException("Archivio cartucce già aperto.")
             If target <> 0 OrElse members.Any(Function(c) c.TotalCycles <> 0 OrElse c.cartridgeBytes <= 0 OrElse
                                                             Not c.IsRunning OrElse c.BatteryModified) Then
                 Throw New InvalidOperationException("Aprire l'archivio al nuovo avvio, prima di eseguire i GBA.")
             End If
-            bank = CartridgeBank.Open(path, members)
+            bank = CartridgeBank.Open(path, members, expected)
         End Sub
+
+        Friend Function CurrentCartridgeView() As CartridgeExchange
+            CheckBoundary()
+            Return bank?.CommittedView()
+        End Function
 
         ' Maschera dei posti modificati. Tutte le scritture sono eseguite sul thread proprietario.
         Public Function FlushCartridgeArchive() As Integer
@@ -130,7 +146,13 @@ Partial Public Class GBACore
             Return New FileStream(location & ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
         End Function
 
-        Public Shared Function Open(path As String, machines As GBACore()) As CartridgeBank
+        Friend Function CommittedView() As CartridgeExchange
+            ' Flush always replaces (never mutates) these arrays. Carry the actual
+            ' committed generation out of the game without reopening an unlocked path.
+            Return CartridgeExchange.FromContents(location, previous)
+        End Function
+
+        Public Shared Function Open(path As String, machines As GBACore(), expected As CartridgeExchange) As CartridgeBank
             Dim location = BankPath(path)
             ' Un file di coordinamento separato rimane valido anche quando l'archivio è sostituito.
             ' Non troncarlo né cancellarlo: il lock è l'handle OS, non la presenza del nome.
@@ -140,12 +162,13 @@ Partial Public Class GBACore
                 Dim data As Byte()
                 Try
                     data = ReadBounded(location, MaxBytes)
-                Catch ex As FileNotFoundException
+                Catch ex As FileNotFoundException When expected Is Nothing
                     result.entries = machines.Select(Function(c) New Entry(c.CartBackupType, c.cartridgeId, c.CartridgeImage(), c.ClockImage())).ToArray()
                     result.previous = Encode(result.entries)
                     WriteAtomic(location, result.previous, replace:=False)
                     Return result
                 End Try
+                expected?.ConfirmContents(data) ' Rechecked under the same lease used for playing.
                 result.Install(data, machines)
                 Return result
             Catch

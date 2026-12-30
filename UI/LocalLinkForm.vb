@@ -39,8 +39,23 @@ Friend NotInheritable Class LocalLinkForm
     Private batteryFault As Boolean
     Private lastBatteryWrite As String = ""
 
-    Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind, Optional archive As String = Nothing)
+    Private ReadOnly returnArchiveView As Boolean
+    Private committedTeam As GBACore.CartridgeExchange
+
+    Friend ReadOnly Property LastCommittedTeam As GBACore.CartridgeExchange
+        Get
+            Return committedTeam
+        End Get
+    End Property
+
+    Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind, Optional archive As String = Nothing,
+                   Optional verifiedArchive As GBACore.CartridgeExchange = Nothing)
         If paths.Length < 2 OrElse paths.Length > 4 Then Throw New ArgumentException("Servono da due a quattro cartucce.")
+        If verifiedArchive IsNot Nothing Then
+            If archive IsNot Nothing Then Throw New ArgumentException("Scegliere un solo archivio progressi.")
+            archive = verifiedArchive.ArchivePath
+            returnArchiveView = True
+        End If
         If archive IsNot Nothing Then archiveFile = IO.Path.GetFullPath(archive)
         Dim group = paths.Length > 2
         If group AndAlso kind <> GBACore.LocalCableKind.Multiplayer Then Throw New ArgumentException("Tre o quattro GBA richiedono il cavo multiplayer a 16 bit.")
@@ -163,7 +178,11 @@ Friend NotInheritable Class LocalLinkForm
         AddHandler clock.Tick, AddressOf AdvancePair
         If archiveFile IsNot Nothing Then
             Try
-                cable.OpenCartridgeArchive(archiveFile)
+                If verifiedArchive Is Nothing Then
+                    cable.OpenCartridgeArchive(archiveFile)
+                Else
+                    cable.OpenVerifiedCartridgeArchive(verifiedArchive)
+                End If
             Catch
                 Dispose()
                 Throw
@@ -574,6 +593,7 @@ Friend NotInheritable Class LocalLinkForm
             End If
         End If
         clock.Stop()
+        If returnArchiveView Then committedTeam = cable.CurrentCartridgeView()
         cable.CloseCartridgeArchive(discardPending:=True) ' Già sincronizzato oppure scarto esplicitamente confermato.
     End Sub
 

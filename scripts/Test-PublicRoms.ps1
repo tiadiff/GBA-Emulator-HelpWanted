@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$IncludeCartridgeExchange, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$IncludeCartridgeExchange, [switch]$IncludeCartridgeTeam, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -26,6 +26,7 @@ if ($AllCurrent) {
     $IncludeGroupLink = $true
     $IncludeLinkBatteries = $true
     $IncludeCartridgeExchange = $true
+    $IncludeCartridgeTeam = $true
 }
 if ($IncludeMultiplayerState -or $IncludeGroupLink) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -161,7 +162,7 @@ try {
             'STOP via peer SO to SI: 4/4 guest paths'
         )
     }
-    if ($IncludeLinkBatteries -or $IncludeCartridgeExchange) {
+    if ($IncludeLinkBatteries -or $IncludeCartridgeExchange -or $IncludeCartridgeTeam) {
         Get-VerifiedInput 'https://github.com/griches/double-maze-gba/releases/download/v1.2.0/Double.Maze.gba' `
             'Double.Maze.gba' '40d43935bde5732c92faf3055d97688012d9d3f8e86d4881491f72e5d76919ce'
     }
@@ -184,6 +185,15 @@ try {
             'Save exchange RTC: paired files, missing sidecar, clock-only update and RTC-only cartridge cold boot PASS',
             'Save exchange guards: ROM/geometry/RTC mismatch, stale or busy source, invalid seat, damaged bank and existing destinations refused without overwrite',
             'Double Maze exchange: actual solo level imported only into P2; exported solo cold screen and all 32768 save bytes matched'
+        )
+    }
+    if ($IncludeCartridgeTeam) {
+        Invoke-Check -Arguments @('--test-cartridge-team', (Join-Path $scratch 'Double.Maze.gba')) -RequiredLines @(
+            'Team Ledger: two pairs to 4, then 3 and 2; cold counters 8/1/5/4, 6/4/8 and 4/6 with correct cable IDs',
+            'Team media: complete SRAM/RTC and clock-only records, both Flash banks and unknown/known EEPROM cold access PASS',
+            'Team guards: duplicate, count, stale/busy inputs, damaged archive and occupied output rejected; concurrent creators produced one complete team',
+            'Double Maze team: cleared level followed P1 to P4, untouched player to P2; both cold screens and full SRAM matched solo controls',
+            'Team sources: both original archives remained byte-identical after composition and playing the new roster'
         )
     }
     if ($IncludeJoyBus) {
@@ -345,6 +355,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeCartridgeTeam) {
+            'Team Builder: two pairs merged, four seats reduced to three and two; source files unchanged, mixed media and Double Maze cold boots verified.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeCartridgeExchange) {

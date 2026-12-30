@@ -4,7 +4,7 @@ Imports System.Security.Cryptography
 Partial Public Class GBACore
     ' Immutable view of a closed cartridge bank. Recheck its exact contents under a
     ' session lease at commit time; dialogs and callers never hold a game open.
-    Public NotInheritable Class CartridgeExchange
+    Partial Public NotInheritable Class CartridgeExchange
         Private ReadOnly location As String
         Private ReadOnly snapshot As Byte()
         Private ReadOnly records As CartridgeBank.Entry()
@@ -57,15 +57,22 @@ Partial Public Class GBACore
             Dim source = CartridgeBank.BankPath(path)
             If Not File.Exists(source) Then Throw New FileNotFoundException("Scegliere un archivio progressi già esistente.", source)
             Using guard = CartridgeBank.LeaseFile(source)
-                Dim data = ReadBounded(source, CartridgeBank.MaxBytes)
-                Dim clocks As CartridgeRtc() = Nothing
-                Dim entries = CartridgeBank.Decode(data, clocks)
-                Return New CartridgeExchange(source, data, entries)
+                Return FromContents(source, ReadBounded(source, CartridgeBank.MaxBytes))
             End Using
         End Function
 
+        Friend Shared Function FromContents(source As String, data As Byte()) As CartridgeExchange
+            Dim clocks As CartridgeRtc() = Nothing
+            Dim entries = CartridgeBank.Decode(data, clocks)
+            Return New CartridgeExchange(source, data, entries)
+        End Function
+
         Private Sub CheckUnchanged()
-            If Not ReadBounded(location, CartridgeBank.MaxBytes).AsSpan().SequenceEqual(snapshot) Then
+            ConfirmContents(ReadBounded(location, CartridgeBank.MaxBytes))
+        End Sub
+
+        Friend Sub ConfirmContents(data As Byte())
+            If Not data.AsSpan().SequenceEqual(snapshot) Then
                 Throw New IOException("L'archivio è cambiato: riaprirlo e ricontrollare il posto prima di trasferire.")
             End If
         End Sub
