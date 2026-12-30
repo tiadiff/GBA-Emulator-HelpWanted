@@ -195,7 +195,7 @@ Partial Public Class GBACore
     ' Il file è già in memoria: verifica su un core provvisorio senza ROM e
     ' conserva i limiti del payload per applicare gli stessi byte senza riaprire il file.
     Private NotInheritable Class PreparedSlot
-        Public Data As Byte()
+        Public Data, RomId, BiosId As Byte()
         Public Size, Start, Version As Integer
         Public Legacy As Boolean
         Public Staged As GBACore
@@ -203,10 +203,13 @@ Partial Public Class GBACore
 
     Public Sub LoadState(path As String)
         CheckPairAccess(allowJoySlot:=True)
-        ApplySlot(PrepareSlot(ReadBounded(path, MaxSlotBytes)))
+        ApplySlot(PrepareSlot(ReadBounded(path, MaxSlotBytes), Me))
     End Sub
 
-    Private Function PrepareSlot(bytes As Byte(), Optional embedded As Boolean = False) As PreparedSlot
+    ' Solo l'anteprima di un checkpoint può leggere senza una cartuccia già caricata.
+    ' Al ripristino si ricontrollano sempre i byte dei GBA effettivi.
+    Private Shared Function PrepareSlot(bytes As Byte(), machine As GBACore, Optional embedded As Boolean = False) As PreparedSlot
+        If Not embedded Then ArgumentNullException.ThrowIfNull(machine)
         Dim legacy = Not bytes.Take(SlotMagic.Length).SequenceEqual(SlotMagic)
         If legacy AndAlso (embedded OrElse bytes.Take(PairMagic.Length).SequenceEqual(PairMagic) OrElse
                            bytes.Take(GroupMagic.Length).SequenceEqual(GroupMagic) OrElse
@@ -227,14 +230,18 @@ Partial Public Class GBACore
         Using stream As New MemoryStream(bytes, 0, size, writable:=False)
             Using reader As New BinaryReader(stream)
                 Dim version As Integer = 0
+                Dim romId As Byte() = Nothing, biosId As Byte() = Nothing
                 If Not legacy Then
                     stream.Position = SlotMagic.Length
                     version = reader.ReadInt32()
                     If version < 1 OrElse version > SlotVersion Then Throw New InvalidDataException("Versione dello stato non supportata.")
-                    If Not reader.ReadBytes(DigestSize).SequenceEqual(cartridgeId) Then
+                    If embedded AndAlso version < WindowSlotVersion Then Throw New InvalidDataException("Slot multiplayer incompleto.")
+                    romId = reader.ReadBytes(DigestSize)
+                    biosId = reader.ReadBytes(DigestSize)
+                    If machine IsNot Nothing AndAlso Not romId.SequenceEqual(machine.cartridgeId) Then
                         Throw New InvalidDataException("Lo stato appartiene a un'altra ROM.")
                     End If
-                    If Not reader.ReadBytes(DigestSize).SequenceEqual(FirmwareId()) Then
+                    If machine IsNot Nothing AndAlso Not biosId.SequenceEqual(machine.FirmwareId()) Then
                         Throw New InvalidDataException("Lo stato richiede lo stesso BIOS o la stessa modalità HLE.")
                     End If
                 End If
@@ -242,20 +249,23 @@ Partial Public Class GBACore
                 ' slot senza checksum è troncato a metà della RAM o di una periferica.
                 Dim start = stream.Position
                 Dim staging As New GBACore(Array.Empty(Of Byte)())
-                staging.rtc.Present = rtc.Present
-                staging.ClockSource = ClockSource
-                staging.eepromSize = eepromSize
-                staging.APU = New GBA_APU(staging, playAudio:=False)
-                staging.TransferState(New StateStream(reader), legacy, version)
-                If stream.Position <> stream.Length Then Throw New InvalidDataException("Dati imprevisti nello stato.")
-                If staging.CartBackupType <> CartBackupType Then Throw New InvalidDataException("Tipo di backup non compatibile.")
-                If version >= 2 AndAlso eepromSize <> 0 AndAlso staging.eepromSize <> 0 AndAlso
-                    staging.eepromSize <> eepromSize AndAlso Not eepromUnprobedImage Then
-                    Throw New InvalidDataException("Capacità EEPROM dello stato non compatibile.")
+                If machine IsNot Nothing Then
+                    staging.rtc.Present = machine.rtc.Present
+                    staging.ClockSource = machine.ClockSource
+                    staging.eepromSize = machine.eepromSize
                 End If
-                If embedded AndAlso version < WindowSlotVersion Then Throw New InvalidDataException("Slot di coppia incompleto.")
+                staging.APU = New GBA_APU(staging, playAudio:=False)
+                staging.TransferState(New StateStream(reader, inspecting:=machine Is Nothing), legacy, version)
+                If stream.Position <> stream.Length Then Throw New InvalidDataException("Dati imprevisti nello stato.")
+                If machine IsNot Nothing Then
+                    If staging.CartBackupType <> machine.CartBackupType Then Throw New InvalidDataException("Tipo di backup non compatibile.")
+                    If version >= 2 AndAlso machine.eepromSize <> 0 AndAlso staging.eepromSize <> 0 AndAlso
+                        staging.eepromSize <> machine.eepromSize AndAlso Not machine.eepromUnprobedImage Then
+                        Throw New InvalidDataException("Capacità EEPROM dello stato non compatibile.")
+                    End If
+                End If
                 Return New PreparedSlot With {
-                    .Data = bytes, .Size = size, .Start = CInt(start), .Legacy = legacy,
+                    .Data = bytes, .RomId = romId, .BiosId = biosId, .Size = size, .Start = CInt(start), .Legacy = legacy,
                     .Version = version, .Staged = staging
                 }
             End Using
@@ -481,11 +491,12 @@ Partial Public Class GBACore
     Friend NotInheritable Class StateStream
         Private ReadOnly input As BinaryReader
         Private ReadOnly output As BinaryWriter
-        Public ReadOnly Reading As Boolean
+        Public ReadOnly Reading, Inspecting As Boolean
 
-        Public Sub New(reader As BinaryReader)
+        Public Sub New(reader As BinaryReader, Optional inspecting As Boolean = False)
             input = reader
             Reading = True
+            Me.Inspecting = inspecting
         End Sub
 
         Public Sub New(writer As BinaryWriter)

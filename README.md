@@ -50,6 +50,12 @@ The [JoyBus Host preview for Windows](https://github.com/tiadiff/GBA-Emulator-He
 
 The panel shows the bytes sent and returned. There is no GameCube emulator, network connection or physical cable in this mode. [Protocol, state compatibility and test results](docs/test-results.md#local-joybus-host).
 
+## Open a multiplayer checkpoint directly
+
+In this source build, choose **File → Apri checkpoint multiplayer…** or drop a `.gbalink` or `.gbagroup` file on the main window. Pick the ROM folder and click **Cerca ROM**. The checkpoint determines the seats, cable and firmware. For a BIOS session, select the same 16 KiB BIOS; HLE sessions need no file.
+
+**Apri in pausa** restores the saved screens and any transfer in progress. Press **F8** to continue. This is not a cold boot: no cartridge-progress archive is attached. Use **F5** to keep a new checkpoint. [Supported formats, examples and replay tests](docs/test-results.md#opening-a-multiplayer-checkpoint-directly).
+
 ## Keep each local player's cartridge progress
 
 With the [Link Ledger preview for Windows](https://github.com/tiadiff/GBA-Emulator-HelpWanted/releases/tag/vb-gba-link-ledger-preview), choose **File → Multiplayer con progressi di cartuccia → 2, 3 or 4 giocatori…**. Pick the cartridges in seat order, then open or name one `.gbacarts` archive. Use that same archive and ROM order next time: the games start from power-on, each with its own in-game save, even if all seats use the same ROM. The ordinary multiplayer menu is still temporary, and neither path touches single-player battery files.

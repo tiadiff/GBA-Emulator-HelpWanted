@@ -4,7 +4,16 @@ Imports System.Security.Cryptography
 Imports System.Threading
 
 Partial Public Class GBACore
-    Partial Public NotInheritable Class CartridgeExchange
+    ' An immutable seat list. Archives hold a lease for final verification;
+    ' read-only checkpoints are bound to the exact file that was inspected.
+    Public MustInherit Class RomRoster
+        Friend Sub New()
+        End Sub
+
+        Public MustOverride ReadOnly Property SeatCount As Integer
+        Public MustOverride Function RomSha256(seat As Integer) As String
+        Friend MustOverride Sub VerifySource(Optional checkRoms As Action = Nothing)
+
         Private Const RomFileLimit As Integer = 32 * 1024 * 1024
         Private Const SearchEntryLimit As Integer = 50000
         Private Const IgnoredAttributes As FileAttributes = FileAttributes.Hidden Or FileAttributes.System Or
@@ -22,16 +31,20 @@ Partial Public Class GBACore
             End Sub
         End Structure
 
-        ' A plan belongs to an exact archive generation. No filenames or library index
-        ' are written into the archive or reused across launches. Seat order never changes.
+        ' A plan belongs to this exact source. No paths or index are persisted.
         Public NotInheritable Class RomMatches
+            Public ReadOnly Property Source As RomRoster
             Public ReadOnly Property Archive As CartridgeExchange
+                Get
+                    Return TryCast(Source, CartridgeExchange)
+                End Get
+            End Property
             Public ReadOnly Property LibraryFolder As String
             Public ReadOnly Property Summary As RomScanProgress
             Private ReadOnly paths As String()
 
-            Friend Sub New(archive As CartridgeExchange, folder As String, summary As RomScanProgress, ordered As String())
-                Me.Archive = archive
+            Friend Sub New(source As RomRoster, folder As String, summary As RomScanProgress, ordered As String())
+                Me.Source = source
                 LibraryFolder = folder
                 Me.Summary = summary
                 paths = ordered
@@ -51,24 +64,25 @@ Partial Public Class GBACore
             Public Function PathsForLaunch(Optional cancel As CancellationToken = Nothing) As String()
                 cancel.ThrowIfCancellationRequested()
                 If Not Complete Then Throw New InvalidOperationException("Mancano una o più ROM: nessun GBA è stato avviato.")
-                Dim checkedIds As New HashSet(Of String)(StringComparer.Ordinal)
-                Dim buffer(65535) As Byte
-                Using guard = CartridgeBank.LeaseFile(Archive.location)
-                    Archive.CheckUnchanged()
-                    For seat = 1 To paths.Length
-                        Dim id = Archive.Describe(seat).RomSha256, file = PathForSeat(seat)
-                        If Not checkedIds.Add(id) Then Continue For
-                        cancel.ThrowIfCancellationRequested()
-                        CheckDirectoryChain(System.IO.Path.GetDirectoryName(file))
-                        If (System.IO.File.GetAttributes(file) And IgnoredAttributes) <> 0 OrElse
-                           Not String.Equals(ContentId(file, buffer, cancel), id, StringComparison.Ordinal) Then
-                            Throw New InvalidDataException($"P{seat}: ROM cambiata o non disponibile; ripetere la ricerca.")
-                        End If
-                    Next
-                End Using
+                Source.VerifySource(Sub() VerifyRoms(cancel))
                 cancel.ThrowIfCancellationRequested()
                 Return DirectCast(paths.Clone(), String())
             End Function
+
+            Private Sub VerifyRoms(cancel As CancellationToken)
+                Dim checkedIds As New HashSet(Of String)(StringComparer.Ordinal)
+                Dim buffer(65535) As Byte
+                For seat = 1 To paths.Length
+                    Dim id = Source.RomSha256(seat), file = PathForSeat(seat)
+                    If Not checkedIds.Add(id) Then Continue For
+                    cancel.ThrowIfCancellationRequested()
+                    CheckDirectoryChain(System.IO.Path.GetDirectoryName(file))
+                    If (System.IO.File.GetAttributes(file) And IgnoredAttributes) <> 0 OrElse
+                       Not String.Equals(ContentId(file, buffer, cancel), id, StringComparison.Ordinal) Then
+                        Throw New InvalidDataException($"P{seat}: ROM cambiata o non disponibile; ripetere la ricerca.")
+                    End If
+                Next
+            End Sub
         End Class
 
         Private Shared Sub CheckDirectoryChain(folder As String)
@@ -121,10 +135,8 @@ Partial Public Class GBACore
                                      Optional progress As IProgress(Of RomScanProgress) = Nothing) As RomMatches
             cancel.ThrowIfCancellationRequested()
             Dim root = ScanRoot(folder)
-            Using guard = CartridgeBank.LeaseFile(location)
-                CheckUnchanged()
-            End Using
-            Dim ids = Enumerable.Range(1, SeatCount).Select(Function(i) Describe(i).RomSha256).ToArray()
+            VerifySource()
+            Dim ids = Enumerable.Range(1, SeatCount).Select(Function(i) RomSha256(i)).ToArray()
             Dim wanted As New HashSet(Of String)(ids, StringComparer.Ordinal)
             Dim matches As New Dictionary(Of String, String)(StringComparer.Ordinal)
             Dim queue As New Queue(Of String)()
@@ -204,9 +216,7 @@ Partial Public Class GBACore
             For i = 0 To ids.Length - 1
                 matches.TryGetValue(ids(i), ordered(i))
             Next
-            Using guard = CartridgeBank.LeaseFile(location)
-                CheckUnchanged()
-            End Using
+            VerifySource()
             notify(True)
             cancel.ThrowIfCancellationRequested()
             Return New RomMatches(Me, root, New RomScanProgress(folders, hashed, skipped, matches.Count, wanted.Count), ordered)

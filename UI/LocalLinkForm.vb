@@ -1,6 +1,7 @@
 Imports System.Diagnostics
 Imports Seat = WinFormsApp1.LocalPlayerInput.Seat
 Imports NAudio.Wave
+Imports LinkCheckpoint = WinFormsApp1.GBACore.MultiplayerCable.LinkCheckpoint
 
 ' Core, ingressi, archivio opzionale e cavo condividono un solo thread. Nessun accesso ai file batteria singoli.
 Friend NotInheritable Class LocalLinkForm
@@ -34,6 +35,7 @@ Friend NotInheritable Class LocalLinkForm
     Private lastSlot, initialDirectory, suggestedName As String
     Private ReadOnly pauseButton As New ToolStripButton("Pausa (F8)")
 
+    Private ReadOnly startPaused As Boolean
     Private ReadOnly archiveFile As String
     Private nextBatteryCheck As Long
     Private batteryFault As Boolean
@@ -49,7 +51,10 @@ Friend NotInheritable Class LocalLinkForm
     End Property
 
     Public Sub New(paths As String(), bios As String, kind As GBACore.LocalCableKind, Optional archive As String = Nothing,
-                   Optional verifiedArchive As GBACore.CartridgeExchange = Nothing)
+                   Optional verifiedArchive As GBACore.CartridgeExchange = Nothing, Optional checkpoint As LinkCheckpoint = Nothing)
+        If checkpoint IsNot Nothing AndAlso (archive IsNot Nothing OrElse verifiedArchive IsNot Nothing) Then
+            Throw New ArgumentException("Un checkpoint si apre senza archivio progressi.")
+        End If
         If paths.Length < 2 OrElse paths.Length > 4 Then Throw New ArgumentException("Servono da due a quattro cartucce.")
         If verifiedArchive IsNot Nothing Then
             If archive IsNot Nothing Then Throw New ArgumentException("Scegliere un solo archivio progressi.")
@@ -150,6 +155,7 @@ Friend NotInheritable Class LocalLinkForm
 
         Dim modeName = If(kind = GBACore.LocalCableKind.NormalSerial, "SERIALE NORMALE 8/32 BIT", titleName.ToUpperInvariant())
         Dim profile = If(archiveFile Is Nothing, "", "    /    ARCHIVIO  " & IO.Path.GetFileName(archiveFile))
+        If checkpoint IsNot Nothing Then profile = "    /    CHECKPOINT  " & IO.Path.GetFileName(checkpoint.CheckpointPath)
         Dim title = Caption("VB-GBA   /   " & modeName & "     ·     " & If(bios Is Nothing, "HLE", "BIOS") & profile, Color.White)
         grid.Controls.Add(title, 0, 0)
         grid.SetColumnSpan(title, 2)
@@ -176,18 +182,27 @@ Friend NotInheritable Class LocalLinkForm
         grid.Controls.Add(status, 0, grid.RowCount - 1)
         grid.SetColumnSpan(status, 2)
         AddHandler clock.Tick, AddressOf AdvancePair
-        If archiveFile IsNot Nothing Then
-            Try
-                If verifiedArchive Is Nothing Then
-                    cable.OpenCartridgeArchive(archiveFile)
-                Else
-                    cable.OpenVerifiedCartridgeArchive(verifiedArchive)
-                End If
-            Catch
-                Dispose()
-                Throw
-            End Try
-        End If
+        Try
+            If checkpoint IsNot Nothing Then
+                ' Prima di mostrare la finestra: nessun tick, ingresso o campione di avvio.
+                checkpoint.Restore(cable)
+                PresentScreens()
+                startPaused = True
+                pauseButton.Text = "Riprendi (F8)"
+                Dim unit = If(kind = GBACore.LocalCableKind.Uart, "Byte trasmessi", "Scambi completati")
+                Dim pending = If(checkpoint.TransferInProgress, "    ·    Trasferimento in corso", "")
+                status.Text = $"In pausa    ·    F8 per riprendere    ·    {unit}: {cable.CompletedTransfers:N0}{pending}"
+                initialDirectory = IO.Path.GetDirectoryName(checkpoint.CheckpointPath)
+                suggestedName = IO.Path.GetFileNameWithoutExtension(checkpoint.CheckpointPath) & "-ripresa" & IO.Path.GetExtension(checkpoint.CheckpointPath)
+            ElseIf verifiedArchive IsNot Nothing Then
+                cable.OpenVerifiedCartridgeArchive(verifiedArchive)
+            ElseIf archiveFile IsNot Nothing Then
+                cable.OpenCartridgeArchive(archiveFile)
+            End If
+        Catch
+            Dispose()
+            Throw
+        End Try
     End Sub
 
     Private Sub BuildControllerMenu()
@@ -278,7 +293,13 @@ Friend NotInheritable Class LocalLinkForm
 
     Protected Overrides Sub OnShown(e As EventArgs)
         MyBase.OnShown(e)
-        StartSessionClock()
+        If Not startPaused Then StartSessionClock()
+    End Sub
+
+    Private Sub PresentScreens()
+        For i = 0 To machines.Length - 1
+            screens(i).Present(machines(i).FramePixels)
+        Next
     End Sub
 
     Private Function SourceName(value As LocalLinkAudio.Source) As String
@@ -444,9 +465,7 @@ Friend NotInheritable Class LocalLinkForm
                     If group Then cable.SaveGroupState(path) Else cable.SavePairState(path)
                 Else
                     If group Then cable.LoadGroupState(path) Else cable.LoadPairState(path)
-                    For i = 0 To machines.Length - 1
-                        screens(i).Present(machines(i).FramePixels)
-                    Next
+                    PresentScreens()
                 End If
                 lastSlot = path
                 Dim action = If(group, If(save, "Gruppo salvato: ", "Gruppo ripristinato: "), If(save, "Coppia salvata: ", "Coppia ripristinata: "))

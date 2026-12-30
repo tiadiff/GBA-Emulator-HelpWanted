@@ -13,6 +13,7 @@ Partial Public Class GBACore
             Public ReadOnly Words(3) As UShort
             Public ReadOnly Leads As Long()
             Public ReadOnly Waits As Long()
+            Public Slots As PreparedSlot()
 
             Public Sub New(count As Integer)
                 Leads = New Long(count - 1) {}
@@ -25,8 +26,8 @@ Partial Public Class GBACore
             If members.Length < 3 Then Throw New InvalidOperationException("Questo salvataggio richiede un gruppo di tre o quattro GBA.")
         End Sub
 
-        Private Function GroupFileLimit() As Integer
-            Return members.Length * (MaxSlotBytes + FrameBytes) + 256
+        Private Shared Function GroupFileLimit(count As Integer) As Integer
+            Return count * (MaxSlotBytes + FrameBytes) + 256
         End Function
 
         Private Function SnapshotGroup() As GroupSnapshot
@@ -86,7 +87,7 @@ Partial Public Class GBACore
                     WriteEndpoint(writer, members(seat))
                 Next
                 Dim length = CInt(stream.Length)
-                If length + DigestSize > GroupFileLimit() Then Throw New InvalidDataException("Salvataggio di gruppo troppo grande.")
+                If length + DigestSize > GroupFileLimit(members.Length) Then Throw New InvalidDataException("Salvataggio di gruppo troppo grande.")
                 writer.Write(SHA256.HashData(stream.GetBuffer().AsSpan(0, length)))
                 WriteAtomic(path, stream.ToArray())
             End Using
@@ -94,7 +95,10 @@ Partial Public Class GBACore
 
         Public Sub LoadGroupState(path As String)
             CheckGroup()
-            Dim data = ReadBounded(path, GroupFileLimit())
+            RestoreGroup(ReadBounded(path, GroupFileLimit(members.Length)))
+        End Sub
+
+        Private Shared Function DecodeGroup(data As Byte(), live As MultiplayerCable) As GroupSnapshot
             Dim size = data.Length - DigestSize
             If size < GroupMagic.Length + 6 OrElse Not data.Take(GroupMagic.Length).SequenceEqual(GroupMagic) Then
                 Throw New InvalidDataException("Non è un salvataggio di gruppo VB-GBA.")
@@ -105,36 +109,44 @@ Partial Public Class GBACore
             Using stream As New MemoryStream(data, 0, size, writable:=False), reader As New BinaryReader(stream)
                 stream.Position = GroupMagic.Length
                 If reader.ReadInt32() <> GroupVersion Then Throw New InvalidDataException("Versione di gruppo non supportata.")
-                If reader.ReadByte() <> members.Length Then Throw New InvalidDataException("Riaprire lo stesso numero di giocatori.")
-                Dim state As New GroupSnapshot(members.Length) With {.Joined = reader.ReadByte(), .Completed = reader.ReadInt64()}
+                Dim count = CInt(reader.ReadByte())
+                If count < 3 OrElse count > 4 OrElse data.Length > GroupFileLimit(count) Then Throw New InvalidDataException("Gruppo multiplayer non valido.")
+                If live IsNot Nothing AndAlso count <> live.members.Length Then Throw New InvalidDataException("Riaprire lo stesso numero di giocatori.")
+                Dim state As New GroupSnapshot(count) With {.Joined = reader.ReadByte(), .Completed = reader.ReadInt64()}
                 For i = 0 To 3
                     state.Words(i) = reader.ReadUInt16()
                 Next
-                Dim slots(members.Length - 1) As PreparedSlot
-                For i = 0 To members.Length - 1
+                Dim slots(count - 1) As PreparedSlot
+                For i = 0 To count - 1
                     state.Leads(i) = reader.ReadInt64()
                     state.Waits(i) = reader.ReadInt64()
-                    slots(i) = ReadEndpoint(reader, members(i))
+                    slots(i) = ReadEndpoint(reader, If(live Is Nothing, Nothing, live.members(i)))
                 Next
                 If stream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo l'ultimo GBA.")
                 CheckGroupState(state, slots.Select(Function(s) s.Staged).ToArray())
-                ' Solo ora, dopo l'ultimo controllo di ROM/BIOS e calendario, toccare i core vivi.
-                FlushCartridgeArchive()
-                target = 0
-                outstanding = 0
-                participants = state.Joined
-                exchanges = state.Completed
-                Array.Copy(state.Words, packet, 4)
-                For i = 0 To members.Length - 1
-                    Dim c = members(i), slot = slots(i), wait = state.Waits(i)
-                    c.ApplySlot(slot)
-                    Array.Copy(slot.Staged.FramePixels, c.FramePixels, c.FramePixels.Length)
-                    offsets(i) = state.Leads(i) - c.masterClock
-                    c.multiDue = If(wait = NoDeadline, Long.MaxValue, c.masterClock + wait)
-                    If wait > 0 Then outstanding = outstanding Or (1 << i)
-                Next
-                If monitor IsNot Nothing Then monitor.StopOutput()
+                state.Slots = slots
+                Return state
             End Using
+        End Function
+
+        Private Sub RestoreGroup(data As Byte())
+            Dim state = DecodeGroup(data, Me)
+            ' Solo ora, dopo l'ultimo controllo di ROM/BIOS e calendario, toccare i core vivi.
+            FlushCartridgeArchive()
+            target = 0
+            outstanding = 0
+            participants = state.Joined
+            exchanges = state.Completed
+            Array.Copy(state.Words, packet, 4)
+            For i = 0 To members.Length - 1
+                Dim c = members(i), slot = state.Slots(i), wait = state.Waits(i)
+                c.ApplySlot(slot)
+                Array.Copy(slot.Staged.FramePixels, c.FramePixels, c.FramePixels.Length)
+                offsets(i) = state.Leads(i) - c.masterClock
+                c.multiDue = If(wait = NoDeadline, Long.MaxValue, c.masterClock + wait)
+                If wait > 0 Then outstanding = outstanding Or (1 << i)
+            Next
+            If monitor IsNot Nothing Then monitor.StopOutput()
         End Sub
     End Class
 End Class

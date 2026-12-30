@@ -70,6 +70,9 @@ Public Class Form1
         Dim reopenItem As New ToolStripMenuItem("Riapri squadra salvata…")
         AddHandler reopenItem.Click, Sub() ShowCartridgeTool(Nothing, CartridgePanel.Reopen)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), reopenItem)
+        Dim checkpointItem As New ToolStripMenuItem("Apri checkpoint multiplayer…")
+        AddHandler checkpointItem.Click, Sub() ShowCartridgeTool(Nothing, CartridgePanel.Checkpoint)
+        FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), checkpointItem)
         Dim serialItem As New ToolStripMenuItem("Cavo seriale normale (8/32 bit)…")
         AddHandler serialItem.Click, Sub() ChooseLocalLink(GBACore.LocalCableKind.NormalSerial)
         FileToolStripMenuItem.DropDownItems.Insert(FileToolStripMenuItem.DropDownItems.IndexOf(RecentROMsToolStripMenuItem), serialItem)
@@ -150,12 +153,20 @@ Public Class Form1
     Private Sub StartTestRom(sender As Object, e As EventArgs) Handles Me.Shown
         Dim args = Environment.GetCommandLineArgs()
         If args.Length < 2 Then Return
-        If args(1) = "--reopen-team" Then
+        If args.Length = 2 AndAlso IsLinkCheckpoint(args(1)) Then
+            ShowCartridgeTool(args(1), CartridgePanel.Checkpoint)
+            BeginInvoke(Sub() Close())
+            Return
+        End If
+        If args(1) = "--reopen-team" OrElse args(1) = "--open-checkpoint" Then
+            Dim checkpoint = args(1) = "--open-checkpoint"
             If args.Length > 4 Then
-                StatusLabelStatus.Text = "Uso: --reopen-team [archivio.gbacarts [cartella ROM]]"
+                StatusLabelStatus.Text = If(checkpoint, "Uso: --open-checkpoint [checkpoint [cartella ROM]]",
+                                                        "Uso: --reopen-team [archivio.gbacarts [cartella ROM]]")
                 Return
             End If
-            ShowCartridgeTool(If(args.Length >= 3, args(2), Nothing), CartridgePanel.Reopen, If(args.Length = 4, args(3), Nothing))
+            ShowCartridgeTool(If(args.Length >= 3, args(2), Nothing), If(checkpoint, CartridgePanel.Checkpoint, CartridgePanel.Reopen),
+                              If(args.Length = 4, args(3), Nothing))
             BeginInvoke(Sub() Close())
             Return
         End If
@@ -263,7 +274,14 @@ Public Class Form1
         Exchange
         Compose
         Reopen
+        Checkpoint
     End Enum
+
+    Private Shared Function IsLinkCheckpoint(path As String) As Boolean
+        Dim ext = IO.Path.GetExtension(path)
+        Return String.Equals(ext, ".gbalink", StringComparison.OrdinalIgnoreCase) OrElse
+               String.Equals(ext, ".gbagroup", StringComparison.OrdinalIgnoreCase)
+    End Function
 
     Private Sub ShowCartridgeTool(archive As String, kind As CartridgePanel, Optional folder As String = Nothing)
         Dim resumeSolo = EmulationRunning, resumeAutosave = SaveTimer.Enabled
@@ -273,7 +291,8 @@ Public Class Form1
             If resumeSolo Then Emulator.APU?.StopAudio()
             Dim panel As Form
             Select Case kind
-                Case CartridgePanel.Reopen : panel = New ReopenTeamForm(archive, folder)
+                Case CartridgePanel.Reopen, CartridgePanel.Checkpoint
+                    panel = New ReopenTeamForm(archive, folder, checkpointMode:=(kind = CartridgePanel.Checkpoint))
                 Case CartridgePanel.Compose : panel = New CartridgeTeamForm(archive)
                 Case Else : panel = New CartridgeExchangeForm(archive)
             End Select
@@ -282,7 +301,8 @@ Public Class Form1
                 panel.ShowDialog(Me)
             End Using
         Catch ex As Exception
-            MessageBox.Show(Me, ex.Message, "Progressi di cartuccia", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Dim title = If(kind = CartridgePanel.Checkpoint, "Checkpoint multiplayer", "Progressi di cartuccia")
+            MessageBox.Show(Me, ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning)
         Finally
             If resumeAutosave Then SaveTimer.Start()
             If resumeSolo Then
@@ -848,6 +868,8 @@ Public Class Form1
             Dim ext As String = System.IO.Path.GetExtension(files(0)).ToLower()
             If ext = ".gba" Then
                 OpenCartridge(files(0))
+            ElseIf IsLinkCheckpoint(files(0)) Then
+                ShowCartridgeTool(files(0), CartridgePanel.Checkpoint)
             ElseIf ext = ".bin" OrElse ext = ".bios" Then
                 Emulator.LoadBIOS(files(0))
                 StatusLabelStatus.Text = "BIOS Caricato"

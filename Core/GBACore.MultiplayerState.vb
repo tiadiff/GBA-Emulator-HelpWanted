@@ -173,9 +173,9 @@ Partial Public Class GBACore
             Dim length = reader.ReadInt32()
             Dim stream = reader.BaseStream
             If length <= 0 OrElse length > MaxSlotBytes OrElse length > stream.Length - stream.Position Then
-                Throw New InvalidDataException("Lunghezza dello slot di coppia non valida.")
+                Throw New InvalidDataException("Lunghezza dello slot multiplayer non valida.")
             End If
-            Dim slot = c.PrepareSlot(reader.ReadBytes(length), embedded:=True)
+            Dim slot = PrepareSlot(reader.ReadBytes(length), c, embedded:=True)
             If Not slot.Staged.IsStopped Then
                 Dim state As New StateStream(reader)
                 state.Block(slot.Staged.FramePixels)
@@ -223,7 +223,20 @@ Partial Public Class GBACore
         Public Sub LoadPairState(path As String)
             CheckBoundary()
             If members.Length <> 2 Then Throw New InvalidOperationException("Usare il salvataggio di gruppo per questi giocatori.")
-            Dim data = ReadBounded(path, MaxPairBytes)
+            RestorePair(ReadBounded(path, MaxPairBytes))
+        End Sub
+
+        Private NotInheritable Class PairSnapshot
+            Public Kind As LocalCableKind
+            Public Wire As WireState
+            Public Serial As NormalState
+            Public PortA, PortB As UartPort
+            Public A, B As PreparedSlot
+        End Class
+
+        ' L'anteprima usa lo stesso decodificatore di F9, compresi i controlli
+        ' sulle FIFO variabili, i due schermi e le scadenze del cavo.
+        Private Shared Function DecodePair(data As Byte(), live As MultiplayerCable) As PairSnapshot
             Dim size = data.Length - DigestSize
             If size < PairMagic.Length + 4 OrElse Not data.Take(PairMagic.Length).SequenceEqual(PairMagic) Then
                 Throw New InvalidDataException("Non è un salvataggio di coppia VB-GBA.")
@@ -235,53 +248,61 @@ Partial Public Class GBACore
                 stream.Position = PairMagic.Length
                 Dim version = reader.ReadInt32()
                 If version < PairVersion OrElse version > UartPairVersion Then Throw New InvalidDataException("Versione del salvataggio di coppia non supportata.")
-                If version <> CInt(Kind) Then Throw New InvalidDataException("Riaprire la coppia con lo stesso tipo di cavo.")
+                Dim kind = CType(version, LocalCableKind)
+                If live IsNot Nothing AndAlso kind <> live.Kind Then Throw New InvalidDataException("Riaprire la coppia con lo stesso tipo di cavo.")
                 Dim wire = ReadWire(reader)
                 Dim serial As NormalState
-                If IsNormalCable Then serial = ReadNormalState(reader)
+                If kind = LocalCableKind.NormalSerial Then serial = ReadNormalState(reader)
                 Dim uA As UartPort = Nothing, uB As UartPort = Nothing
-                If Kind = LocalCableKind.Uart Then
+                If kind = LocalCableKind.Uart Then
                     uA = ReadUartPort(reader)
                     uB = ReadUartPort(reader)
                 End If
-                Dim a = ReadEndpoint(reader, parentCore)
-                Dim b = ReadEndpoint(reader, childCore)
+                Dim a = ReadEndpoint(reader, live?.parentCore)
+                Dim b = ReadEndpoint(reader, live?.childCore)
                 If stream.Position <> size Then Throw New InvalidDataException("Dati inattesi dopo il secondo GBA.")
-                CheckSchedule(wire, a.Staged, b.Staged, Kind <> LocalCableKind.Multiplayer)
-                If Kind = LocalCableKind.Uart Then
+                CheckSchedule(wire, a.Staged, b.Staged, kind <> LocalCableKind.Multiplayer)
+                If kind = LocalCableKind.Uart Then
                     Dim lead = Math.Max(wire.LeadA, wire.LeadB)
                     CheckUartPort(a.Staged, uA, 0, lead)
                     CheckUartPort(b.Staged, uB, 0, lead)
                 End If
-                If IsNormalCable Then CheckNormal(serial, wire, a.Staged, b.Staged)
-
-                ' Nessun endpoint vivo è stato toccato prima della verifica completa.
-                FlushCartridgeArchive() ' Prima di scartare la timeline, conservare le ultime scritture del gioco.
-                parentCore.ApplySlot(a)
-                childCore.ApplySlot(b)
-                Array.Copy(a.Staged.FramePixels, parentCore.FramePixels, parentCore.FramePixels.Length)
-                Array.Copy(b.Staged.FramePixels, childCore.FramePixels, childCore.FramePixels.Length)
-                ' Rioriginare il calendario comune mantiene gli anticipi delle istruzioni
-                ' indivisibili e il disaccoppiamento di un core fermo in STOP.
-                target = 0
-                offsets(0) = wire.LeadA - parentCore.masterClock
-                offsets(1) = wire.LeadB - childCore.masterClock
-                parentCore.multiDue = If(wire.WaitA = NoDeadline, Long.MaxValue, parentCore.masterClock + wire.WaitA)
-                childCore.multiDue = If(wire.WaitB = NoDeadline, Long.MaxValue, childCore.masterClock + wire.WaitB)
-                participants = CInt(wire.Phase)
-                outstanding = If(wire.WaitA > 0, 1, 0) Or If(wire.WaitB > 0, 2, 0)
-                Array.Fill(packet, &HFFFFUS)
-                packet(0) = wire.WordA
-                packet(1) = wire.WordB
-                exchanges = wire.Count
-                If IsNormalCable Then RestoreNormal(serial)
-                If Kind = LocalCableKind.Uart Then
-                    parentCore.uart = uA
-                    childCore.uart = uB
-                End If
-                ' I campioni già presentati al PC non fanno parte del checkpoint.
-                If monitor IsNot Nothing Then monitor.StopOutput()
+                If kind = LocalCableKind.NormalSerial Then CheckNormal(serial, wire, a.Staged, b.Staged)
+                Return New PairSnapshot With {
+                    .Kind = kind, .Wire = wire, .Serial = serial, .PortA = uA, .PortB = uB, .A = a, .B = b
+                }
             End Using
+        End Function
+
+        Private Sub RestorePair(data As Byte())
+            Dim snapshot = DecodePair(data, Me)
+            Dim a = snapshot.A, b = snapshot.B, wire = snapshot.Wire
+            ' Nessun endpoint vivo è stato toccato prima della verifica completa.
+            FlushCartridgeArchive() ' Prima di scartare la timeline, conservare le ultime scritture del gioco.
+            parentCore.ApplySlot(a)
+            childCore.ApplySlot(b)
+            Array.Copy(a.Staged.FramePixels, parentCore.FramePixels, parentCore.FramePixels.Length)
+            Array.Copy(b.Staged.FramePixels, childCore.FramePixels, childCore.FramePixels.Length)
+            ' Rioriginare il calendario comune mantiene gli anticipi delle istruzioni
+            ' indivisibili e il disaccoppiamento di un core fermo in STOP.
+            target = 0
+            offsets(0) = wire.LeadA - parentCore.masterClock
+            offsets(1) = wire.LeadB - childCore.masterClock
+            parentCore.multiDue = If(wire.WaitA = NoDeadline, Long.MaxValue, parentCore.masterClock + wire.WaitA)
+            childCore.multiDue = If(wire.WaitB = NoDeadline, Long.MaxValue, childCore.masterClock + wire.WaitB)
+            participants = CInt(wire.Phase)
+            outstanding = If(wire.WaitA > 0, 1, 0) Or If(wire.WaitB > 0, 2, 0)
+            Array.Fill(packet, &HFFFFUS)
+            packet(0) = wire.WordA
+            packet(1) = wire.WordB
+            exchanges = wire.Count
+            If IsNormalCable Then RestoreNormal(snapshot.Serial)
+            If Kind = LocalCableKind.Uart Then
+                parentCore.uart = snapshot.PortA
+                childCore.uart = snapshot.PortB
+            End If
+            ' I campioni già presentati al PC non fanno parte del checkpoint.
+            If monitor IsNot Nothing Then monitor.StopOutput()
         End Sub
     End Class
 End Class

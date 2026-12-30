@@ -220,6 +220,8 @@ Partial Public Class GBACore
         Public Sub Transfer(state As StateStream, clock As TimeProvider)
             Dim enabled = Present
             state.Field(enabled)
+            ' Nell'anteprima il core temporaneo non ha una ROM da cui rilevare l'RTC.
+            If state.Inspecting Then Present = enabled
             If Present <> enabled Then Throw New InvalidDataException("Periferica RTC non compatibile.")
             If Not Present Then Return
             state.Field(direction)

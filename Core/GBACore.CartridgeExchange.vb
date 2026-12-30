@@ -5,6 +5,8 @@ Partial Public Class GBACore
     ' Immutable view of a closed cartridge bank. Recheck its exact contents under a
     ' session lease at commit time; dialogs and callers never hold a game open.
     Partial Public NotInheritable Class CartridgeExchange
+        Inherits RomRoster
+
         Private ReadOnly location As String
         Private ReadOnly snapshot As Byte()
         Private ReadOnly records As CartridgeBank.Entry()
@@ -21,7 +23,7 @@ Partial Public Class GBACore
             End Get
         End Property
 
-        Public ReadOnly Property SeatCount As Integer
+        Public Overrides ReadOnly Property SeatCount As Integer
             Get
                 Return records.Length
             End Get
@@ -47,6 +49,17 @@ Partial Public Class GBACore
             If seat < 1 OrElse seat > records.Length Then Throw New ArgumentOutOfRangeException(NameOf(seat), "Posto non presente nell'archivio.")
             Return records(seat - 1)
         End Function
+
+        Public Overrides Function RomSha256(seat As Integer) As String
+            Return Convert.ToHexString(Record(seat).RomId)
+        End Function
+
+        Friend Overrides Sub VerifySource(Optional checkRoms As Action = Nothing)
+            Using guard = CartridgeBank.LeaseFile(location)
+                CheckUnchanged()
+                checkRoms?.Invoke()
+            End Using
+        End Sub
 
         Public Function Describe(seat As Integer) As SeatInfo
             Dim entry = Record(seat)

@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Runner, [switch]$IncludeCodecRom, [switch]$IncludeAffineRom, [switch]$IncludeWindowRoms, [switch]$IncludeSpriteFetch, [switch]$IncludeRasterWindows,
       [switch]$IncludeRasterEffects, [switch]$IncludeRasterPalette, [switch]$IncludeKeypad, [switch]$IncludeStop, [switch]$IncludeLinkGpio,
-      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$IncludeCartridgeExchange, [switch]$IncludeCartridgeTeam, [switch]$IncludeTeamReopen, [switch]$AllCurrent)
+      [switch]$IncludeMultiplayer, [switch]$IncludeMultiplayerState, [switch]$IncludeLinkAudio, [switch]$IncludeGamepads, [switch]$IncludeNormalSerial, [switch]$IncludeUart, [switch]$IncludeJoyBus, [switch]$IncludeGroupLink, [switch]$IncludeLinkBatteries, [switch]$IncludeCartridgeExchange, [switch]$IncludeCartridgeTeam, [switch]$IncludeTeamReopen, [switch]$IncludeCheckpointOpen, [switch]$AllCurrent)
 
 if ($AllCurrent) {
     $IncludeCodecRom = $true
@@ -28,6 +28,7 @@ if ($AllCurrent) {
     $IncludeCartridgeExchange = $true
     $IncludeCartridgeTeam = $true
     $IncludeTeamReopen = $true
+    $IncludeCheckpointOpen = $true
 }
 if ($IncludeMultiplayerState -or $IncludeGroupLink) { $IncludeMultiplayer = $true }
 Set-StrictMode -Version Latest
@@ -79,6 +80,14 @@ try {
         $Runner = Join-Path $out 'HeadlessTest.exe'
     }
     Invoke-Check -Arguments @('--self-test')
+    if ($IncludeCheckpointOpen) {
+        # Generated local fixtures only. Compare the saved boundary and the continued timeline.
+        Invoke-Check -Arguments @('--test-checkpoint-open') -RequiredLines @(
+            'Checkpoint open: 2/3/4 GBA in flight; every saved screen and both immediate and continued files matched',
+            'Checkpoint cables: normal 8/32-bit shifts, full-duplex UART with queued bytes, STOP and RTC PASS',
+            'Checkpoint guards: incomplete, cancelled, corrupt, stale and mismatched inputs refused; no archive or solo save changed'
+        )
+    }
     if ($IncludeLinkAudio) {
         # Original direct-entry cartridge generated in memory; no device or upstream download.
         Invoke-Check -Arguments @('--link-audio') -RequiredLines @(
@@ -363,6 +372,10 @@ No commercial games, BIOS, battery files or downloaded test ROMs are uploaded by
         }
         if ($IncludeStop) {
             'STOP: **4/4** guest paths, frozen peripherals, external input wake, guest IRQ handler and sleeping slot replay passed (HLE).' |
+                Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+        }
+        if ($IncludeCheckpointOpen) {
+            'Direct checkpoint open: exact paused frames and continued timelines for 2-4 GBA, normal serial and UART; stale or mismatched files rejected.' |
                 Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
         }
         if ($IncludeTeamReopen) {
